@@ -67,6 +67,7 @@ class AIService:
                 raise EmptyResponseError()
             finish_reason = _finish_reason_from_stop(turn.stop_reason)
             result = ChatResponse(
+                map_target=getattr(turn, "map_target", None),
                 content=turn.content,
                 model=setup.config.model,
                 provider=setup.config.provider,
@@ -100,7 +101,7 @@ class AIService:
                 raise
             raise map_provider_error(exc) from exc
 
-        schedule_after_response(persistence, assistant_content=result.content)
+        schedule_after_response(persistence, assistant_content=result.content, ai_config=setup.config)
         self._log_response(setup, turn, finish_reason=finish_reason, stream=False)
         return result
 
@@ -207,7 +208,7 @@ class AIService:
                 tool_result=turn.tool_result,
             )
             finalized = True
-            schedule_after_response(persistence, assistant_content=content)
+            schedule_after_response(persistence, assistant_content=content, ai_config=setup.config)
             self._log_response(setup, turn, finish_reason=finish_reason, stream=True)
             # done 是协议终点：持久化已经成功，客户端收到后无需继续等待 HTTP EOF。
             yield sse_event("done", done_payload)

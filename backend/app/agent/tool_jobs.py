@@ -312,18 +312,14 @@ async def _rerun_job(job: dict[str, Any]) -> ToolRunResult:
 async def _requeue_job(conn, *, job_id: str, expected_attempt: int) -> None:
     # P2-9：把 heartbeat_at 置到 now()+backoff，配合 claim 对 pending 也判 heartbeat_at，
     # 让失败 job 退避一个窗口再被重领——否则一个 poll cycle 内会连跑到 max_attempts 次 docker。
+    from app.db.repositories.tool_job import requeue_job
+
     backoff = get_settings().tool_jobs_requeue_backoff_seconds
-    await conn.execute(
-        """
-        UPDATE public.tool_jobs
-        SET status = 'pending',
-            heartbeat_at = now() + make_interval(secs => $2),
-            updated_at = now()
-        WHERE id = $1::uuid AND status = 'running' AND attempts = $3
-        """,
-        job_id,
-        backoff,
-        expected_attempt,
+    await requeue_job(
+        conn,
+        job_id=job_id,
+        backoff_seconds=float(backoff),
+        expected_attempt=expected_attempt,
     )
 
 

@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Layers,
   PanelRightClose,
+  LocateFixed,
 } from "lucide-react";
 import { Slider } from "./ui/slider";
 import { type RSLayer } from "../lib/layers";
@@ -30,34 +31,62 @@ function LayerCard({
   onToggle,
   onOpacity,
   onRemove,
+  onLocate,
 }: {
   layer: RSLayer;
   onToggle: () => void;
   onOpacity: (v: number) => void;
   onRemove: () => void;
+  onLocate?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="min-w-0 rounded-xl border border-border bg-card">
+    <div
+      className={`min-w-0 rounded-xl border bg-card transition-opacity ${
+        layer.visible ? "border-border opacity-100" : "border-border/60 opacity-65"
+      }`}
+    >
       <div className="flex min-w-0 items-start gap-2 px-2.5 py-2">
-        <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: layer.color }} />
+        <span
+          className="mt-1 size-2.5 shrink-0 rounded-[3px]"
+          style={{ background: layer.visible ? layer.color : "rgba(138,141,147,0.45)" }}
+        />
         <div className="min-w-0 flex-1 leading-tight">
           <div className="break-words text-[12.5px] text-foreground [overflow-wrap:anywhere]">{layer.name}</div>
           <div className="break-words font-mono text-[10px] text-muted-foreground [overflow-wrap:anywhere]">
             {layer.sublabel}
           </div>
         </div>
+        {onLocate && layer.bounds && layer.bounds.length === 4 && (
+          <button
+            type="button"
+            onClick={onLocate}
+            aria-label={`定位${layer.name} ${layer.id}`}
+            title="缩放到此图层范围"
+            className="grid size-6 place-items-center rounded text-muted-foreground transition-colors hover:text-primary"
+          >
+            <LocateFixed className="size-3.5" />
+          </button>
+        )}
         <button
+          type="button"
           onClick={onToggle}
           aria-label={`${layer.visible ? "隐藏" : "显示"}${layer.name} ${layer.id}`}
-          className="grid size-6 place-items-center rounded text-muted-foreground transition-colors hover:text-primary"
+          title={layer.visible ? "关闭图层显示" : "展开图层显示"}
+          className={`grid size-6 place-items-center rounded transition-colors ${
+            layer.visible
+              ? "text-primary hover:bg-primary/10"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
         >
           {layer.visible ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
         </button>
         {layer.kind !== "imagery" && (
           <button
+            type="button"
             onClick={onRemove}
             aria-label={`移除${layer.name} ${layer.id}`}
+            title="移除此图层"
             className="grid size-6 place-items-center rounded text-muted-foreground transition-colors hover:text-destructive"
           >
             <Trash2 className="size-3.5" />
@@ -84,6 +113,7 @@ function LayerCard({
         {layer.legend && (
           <>
             <button
+              type="button"
               onClick={() => setOpen((v) => !v)}
               className="mt-2 flex w-full items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
             >
@@ -120,14 +150,31 @@ export function RightPanel({
   onToggle,
   onOpacity,
   onRemove,
+  onLocateLayer,
+  onToggleAll,
+  open: controlledOpen,
+  onOpenChange,
+  hidden = false,
 }: {
   layers: RSLayer[];
   onToggle: (id: string) => void;
   onOpacity: (id: string, v: number) => void;
   onRemove: (id: string) => void;
+  onLocateLayer?: (layer: RSLayer) => void;
+  onToggleAll?: (visible: boolean) => void;
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
+  hidden?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (onOpenChange) onOpenChange(next);
+    else setUncontrolledOpen(next);
+  };
   const panel = useLayerPanelSize();
+  const visibleCount = layers.filter((l) => l.visible).length;
+  const allVisible = layers.length > 0 && visibleCount === layers.length;
 
   return (
     <motion.div
@@ -135,7 +182,8 @@ export function RightPanel({
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 24 }}
       transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1], delay: 0.12 }}
-      className="absolute left-4 top-[76px] z-20 flex flex-col items-start"
+      style={{ display: hidden ? "none" : undefined }}
+      className="absolute left-4 top-[76px] z-[25] flex flex-col items-start"
     >
       <AnimatePresence mode="wait">
         {open ? (
@@ -157,11 +205,24 @@ export function RightPanel({
               className="absolute bottom-0 right-0 z-40 flex size-5 touch-none cursor-nwse-resize items-center justify-center rounded-tl bg-card text-primary hover:bg-primary/20 focus-visible:outline-primary">◢</button>
             <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
               <Layers className="size-4 text-primary" />
-              <span className="text-[13px] text-foreground">图层</span>
-              <span className="font-mono text-[10px] text-muted-foreground">{layers.length}</span>
+              <span className="text-[13px] text-foreground">图层控制</span>
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {layers.length > 0 ? `${visibleCount}/${layers.length}` : "0"}
+              </span>
+              {onToggleAll && layers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onToggleAll(!allVisible)}
+                  className="ml-auto rounded-md border border-border bg-card px-2 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                  title={allVisible ? "隐藏全部图层" : "显示全部图层"}
+                >
+                  {allVisible ? "全部隐藏" : "全部显示"}
+                </button>
+              )}
               <button
+                type="button"
                 onClick={() => setOpen(false)}
-                className="ml-auto grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+                className={`${onToggleAll && layers.length > 0 ? "" : "ml-auto"} grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-card hover:text-foreground`}
                 title="收起面板"
               >
                 <PanelRightClose className="size-4" />
@@ -184,6 +245,7 @@ export function RightPanel({
                       onToggle={() => onToggle(l.id)}
                       onOpacity={(v) => onOpacity(l.id, v)}
                       onRemove={() => onRemove(l.id)}
+                      onLocate={onLocateLayer ? () => onLocateLayer(l) : undefined}
                     />
                   ))
                 )}
@@ -198,15 +260,19 @@ export function RightPanel({
             exit={{ opacity: 0, x: 20, scale: 0.9 }}
             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
             onClick={() => setOpen(true)}
-            className="flex items-center gap-2 rounded-xl border border-border bg-sidebar/85 px-3 py-2.5 shadow-2xl shadow-black/40 backdrop-blur-xl transition-colors hover:border-primary/40"
+            className={`flex items-center gap-2 rounded-xl border bg-sidebar/90 px-3 py-2.5 shadow-2xl shadow-black/40 backdrop-blur-xl transition-colors hover:border-primary/50 ${
+              layers.length > 0 ? "border-primary/40" : "border-border"
+            }`}
             title="展开图层面板"
           >
-            <span className="grid size-7 place-items-center rounded-lg bg-primary/12 text-primary">
+            <span className="grid size-7 place-items-center rounded-lg bg-primary/15 text-primary">
               <Layers className="size-4" />
             </span>
             <span className="leading-tight text-left">
               <span className="block text-[12px] text-foreground">图层</span>
-              <span className="font-mono text-[10px] text-muted-foreground">{layers.length} 个</span>
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {layers.length > 0 ? `${visibleCount}/${layers.length} 个` : "0 个"}
+              </span>
             </span>
           </motion.button>
         )}

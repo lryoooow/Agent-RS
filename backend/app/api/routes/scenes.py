@@ -37,6 +37,7 @@ from app.agent.stac_search.importer import SceneImportError, import_scene_as_ima
 from app.agent.stac_search.composition_cache import acquire_composition_lease, acquire_preview_lease, normalize_bbox, prune_compositions
 from app.agent.stac_search.sources import StacSearchError
 from app.api.deps import require_authenticated_user
+from app.schemas.chat import SceneCard
 
 logger = logging.getLogger(__name__)
 
@@ -89,19 +90,6 @@ class SceneImportRequest(BaseModel):
     @classmethod
     def valid_bbox(cls, value):
         return normalize_bbox(value)
-
-
-class SceneCard(BaseModel):
-    key: str
-    satellite: str
-    item_id: str
-    datetime: str
-    cloud_cover: float | None
-    bbox: list[float]
-    resolution_m: float | None
-    display_name: str
-    preview_url: str
-    download_url: str
 
 
 def _scene_card(key: str, *, satellite: str, item_id: str, datetime_: str,
@@ -180,7 +168,11 @@ async def search_scene_cards(
         )
         for r in records
     ]
-    return {"scenes": [card.model_dump() for card in cards], "notes": notes}
+    return {
+        "scenes": [card.model_dump() for card in cards],
+        "notes": notes,
+        "resolved_bbox": bbox,
+    }
 
 
 @router.get("/{key}/preview")

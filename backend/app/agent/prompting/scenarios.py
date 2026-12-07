@@ -20,6 +20,10 @@ TOOL_FINAL_PROMPTS: dict[str, str] = {
     "look_at_location": "正在确认地图定位结果",
     "search_imagery": "正在基于影像检索结果生成回答",
     "fetch_scene": "正在基于导入的卫星影像生成回答",
+    "change_detection": "正在基于多时相变化检测结果生成回答",
+    "spatial_overlay_assets": "正在基于空间叠置与受影响资产统计生成回答",
+    "query_active_fires": "正在基于近实时活跃火点数据生成回答",
+    "eo_foundation_segment": "正在基于 Prithvi-EO-2.0 专向解译结果生成回答",
 }
 
 
@@ -40,6 +44,10 @@ TOOL_REQUEST_LABELS: dict[str, str] = {
     "look_at_location": "请求定位地图",
     "search_imagery": "请求检索卫星影像",
     "fetch_scene": "请求导入卫星影像",
+    "change_detection": "请求执行双期变化检测",
+    "spatial_overlay_assets": "请求叠加评估受影响资产",
+    "query_active_fires": "请求查询近实时活跃火点",
+    "eo_foundation_segment": "请求调用 Prithvi-EO-2.0 专向解译",
 }
 
 
@@ -60,6 +68,10 @@ TOOL_READY_LABELS: dict[str, str] = {
     "look_at_location": "地图定位已完成",
     "search_imagery": "影像检索结果已整理",
     "fetch_scene": "卫星影像已导入",
+    "change_detection": "双期变化检测结果已整理",
+    "spatial_overlay_assets": "受影响资产叠置统计已整理",
+    "query_active_fires": "活跃火点监测结果已整理",
+    "eo_foundation_segment": "Prithvi-EO-2.0 专向解译结果已整理",
 }
 
 
@@ -83,6 +95,10 @@ TOOL_RUNNING_LABELS: dict[str, str] = {
     "look_at_location": "正在定位地图",
     "search_imagery": "正在检索卫星影像",
     "fetch_scene": "正在导入卫星影像",
+    "change_detection": "正在执行双期变化检测",
+    "spatial_overlay_assets": "正在叠加评估受影响资产",
+    "query_active_fires": "正在检索近实时活跃火点",
+    "eo_foundation_segment": "正在运行 Prithvi-EO-2.0 专向解译",
 }
 
 

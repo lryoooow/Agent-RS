@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from app.agent.imagery_access import IMAGERY_ID_PATTERN, imagery_owner_id, read_imagery_metadata
+from app.agent.tools.water_mask.formatter import format_pixel_fraction
 from app.core.paths import imagery_root
 from app.db.errors import is_missing_schema_error
 from app.db.pool import fetch_optional_pool
@@ -34,6 +35,21 @@ logger = logging.getLogger(__name__)
 
 REPORT_ANALYSIS_LIMIT = 20
 
+# 本地单机无数据库模式（DATABASE_ENABLED=false）的会话级分析结果缓存（按 user_id 隔离，有上限）。
+# 仅在 pool is None 且显式关闭数据库时使用；数据库开启时始终走 DB 持久化与对话归属校验。
+_LOCAL_USER_ANALYSES: dict[str, list[dict[str, Any]]] = {}
+
+
+def record_local_analysis_results(user_id: str | None, entries: list[dict[str, Any]]) -> None:
+    if not user_id or not entries:
+        return
+    bucket = _LOCAL_USER_ANALYSES.setdefault(user_id, [])
+    for entry in entries:
+        if isinstance(entry, dict) and (entry.get("geospatial_result") or entry.get("tool_result")):
+            bucket.append(entry)
+    if len(bucket) > REPORT_ANALYSIS_LIMIT:
+        del bucket[:-REPORT_ANALYSIS_LIMIT]
+
 REPORTABLE_GEOSPATIAL_TYPES = {
     "instance_segmentation",
     "segmentation",  # 只用于读取升级前已经持久化的历史结果
@@ -45,6 +61,10 @@ REPORTABLE_GEOSPATIAL_TYPES = {
     "composite",
     "ocr",
     "clip_reproject",
+    "change_detection",
+    "spatial_overlay",
+    "eo_foundation_segment",
+    "active_fires",
 }
 
 
@@ -78,23 +98,40 @@ async def build_conversation_report(
     """
     if not user_id:
         raise ReportError("无法确认用户身份，无法生成报告。", code="no_user")
-    if not conversation_id:
-        raise ReportError("缺少对话上下文，无法定位要汇总的分析结果。", code="no_conversation")
 
     pool = await fetch_optional_pool()
     if pool is None:
-        raise ReportError("存储未启用，无法读取分析结果生成报告。", code="storage_inactive")
-
-    async with pool.acquire() as conn:
-        if await get_conversation(conn, conversation_id, user_id) is None:
-            # 非属主或对话不存在：拒绝，不泄漏他人结果。
-            raise ReportError("未找到该对话或无权访问，无法生成报告。", code="conversation_forbidden")
-        analyses = await list_recent_analysis_results(
-            conn,
-            conversation_id=conversation_id,
-            user_id=user_id,
-            limit=REPORT_ANALYSIS_LIMIT,
-        )
+        from app.core.settings import get_settings
+        if get_settings().database_enabled:
+            raise ReportError("存储未启用，无法读取分析结果生成报告。", code="storage_inactive")
+        import json as _json
+        merged_local: list[dict[str, Any]] = []
+        seen_local: set[str] = set()
+        for item in [*(_LOCAL_USER_ANALYSES.get(user_id) or ()), *(current_analyses or ())]:
+            sig = _json.dumps(item, sort_keys=True, default=str)
+            if sig not in seen_local:
+                seen_local.add(sig)
+                merged_local.append(item)
+        if not merged_local:
+            raise ReportError(
+                "本对话还没有可用于报告的真实分析结果，请先对影像执行分析（如 NDVI、水体掩膜、影像质检）。",
+                code="no_analysis",
+            )
+        analyses = merged_local
+        current_analyses = None
+    else:
+        if not conversation_id:
+            raise ReportError("缺少对话上下文，无法定位要汇总的分析结果。", code="no_conversation")
+        async with pool.acquire() as conn:
+            if await get_conversation(conn, conversation_id, user_id) is None:
+                # 非属主或对话不存在：拒绝，不泄漏他人结果。
+                raise ReportError("未找到该对话或无权访问，无法生成报告。", code="conversation_forbidden")
+            analyses = await list_recent_analysis_results(
+                conn,
+                conversation_id=conversation_id,
+                user_id=user_id,
+                limit=REPORT_ANALYSIS_LIMIT,
+            )
 
     # Only the tool runner supplies current_analyses; HTTP callers cannot submit
     # analysis data. Validate conversation ownership before using either source.
@@ -195,13 +232,15 @@ async def build_conversation_report(
 
 
 async def _report_imagery_storage(pool, imagery_id: str, user_id: str) -> tuple[str, dict[str, Any]]:
-    try:
-        async with pool.acquire() as conn:
-            row = await db_get_imagery(conn, imagery_id=imagery_id)
-    except Exception as exc:
-        if not is_missing_schema_error(exc):
-            raise ReportError("影像存储暂时不可用，无法生成报告。", code="storage_unavailable") from exc
-        row = None
+    row = None
+    if pool is not None:
+        try:
+            async with pool.acquire() as conn:
+                row = await db_get_imagery(conn, imagery_id=imagery_id)
+        except Exception as exc:
+            if not is_missing_schema_error(exc):
+                raise ReportError("影像存储暂时不可用，无法生成报告。", code="storage_unavailable") from exc
+            row = None
     if row is not None:
         if str(row["owner_user_id"]) != user_id:
             raise ReportError("未找到该影像或无权访问，无法生成报告。", code="imagery_forbidden")
@@ -294,6 +333,198 @@ def _select_imagery_analyses(
     return target, selected
 
 
+def _add_cover_banner(document, *, imagery_id: str, ts_text: str, analysis_count: int) -> None:
+    """深海蓝全宽顶部专题报头横幅，替代纯文字居中标题。"""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt, RGBColor
+
+    banner = document.add_table(rows=1, cols=1)
+    banner.autofit = True
+    cell = banner.cell(0, 0)
+    tc_pr = cell._tc.get_or_add_tcPr()
+    shade = OxmlElement("w:shd")
+    shade.set(qn("w:fill"), "0F2B46")
+    tc_pr.append(shade)
+    borders = OxmlElement("w:tcBorders")
+    for side, color, sz in (("top", "0F2B46", "4"), ("left", "0F2B46", "4"), ("right", "0F2B46", "4"), ("bottom", "0EA5A4", "24")):
+        edge = OxmlElement(f"w:{side}")
+        edge.set(qn("w:val"), "single")
+        edge.set(qn("w:sz"), sz)
+        edge.set(qn("w:color"), color)
+        borders.append(edge)
+    tc_pr.append(borders)
+    margins = OxmlElement("w:tcMar")
+    for edge, val in (("top", "220"), ("bottom", "200"), ("left", "260"), ("right", "260")):
+        node = OxmlElement(f"w:{edge}")
+        node.set(qn("w:w"), val)
+        node.set(qn("w:type"), "dxa")
+        margins.append(node)
+    tc_pr.append(margins)
+
+    kicker = cell.paragraphs[0]
+    kicker.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    kicker.paragraph_format.space_after = Pt(4)
+    kr = kicker.add_run("AGENT-RS 遥感智能体平台  ·  专题分析报告")
+    kr.font.size = Pt(9)
+    kr.bold = True
+    kr.font.color.rgb = RGBColor(94, 234, 212)
+
+    title_p = cell.add_paragraph()
+    title_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    title_p.paragraph_format.space_after = Pt(6)
+    tr = title_p.add_run("遥感影像综合分析报告")
+    tr.font.size = Pt(20)
+    tr.bold = True
+    tr.font.color.rgb = RGBColor(255, 255, 255)
+
+    meta_p = cell.add_paragraph()
+    meta_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    meta_p.paragraph_format.space_after = Pt(0)
+    mr = meta_p.add_run(f"影像编号：{imagery_id}    |    有效分析：{analysis_count} 项    |    生成时间：{ts_text}")
+    mr.font.size = Pt(9.5)
+    mr.font.color.rgb = RGBColor(203, 213, 225)
+    document.add_paragraph().paragraph_format.space_after = Pt(4)
+
+
+def _add_kpi_cards(document, cards: list[tuple[str, str]]) -> None:
+    """首页 4 列 KPI 核心指标卡片条。"""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt, RGBColor
+
+    table = document.add_table(rows=1, cols=len(cards))
+    table.autofit = True
+    for idx, (label, value) in enumerate(cards):
+        cell = table.cell(0, idx)
+        tc_pr = cell._tc.get_or_add_tcPr()
+        shade = OxmlElement("w:shd")
+        shade.set(qn("w:fill"), "F0F7FA")
+        tc_pr.append(shade)
+        borders = OxmlElement("w:tcBorders")
+        for side, color, sz in (("top", "0EA5A4", "12"), ("left", "CBD5E1", "4"), ("right", "CBD5E1", "4"), ("bottom", "CBD5E1", "4")):
+            edge = OxmlElement(f"w:{side}")
+            edge.set(qn("w:val"), "single")
+            edge.set(qn("w:sz"), sz)
+            edge.set(qn("w:color"), color)
+            borders.append(edge)
+        tc_pr.append(borders)
+        margins = OxmlElement("w:tcMar")
+        for edge, val in (("top", "120"), ("bottom", "120"), ("left", "120"), ("right", "120")):
+            node = OxmlElement(f"w:{edge}")
+            node.set(qn("w:w"), val)
+            node.set(qn("w:type"), "dxa")
+            margins.append(node)
+        tc_pr.append(margins)
+
+        p1 = cell.paragraphs[0]
+        p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p1.paragraph_format.space_after = Pt(3)
+        r1 = p1.add_run(label)
+        r1.font.size = Pt(8.5)
+        r1.font.color.rgb = RGBColor(71, 85, 105)
+
+        p2 = cell.add_paragraph()
+        p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p2.paragraph_format.space_after = Pt(0)
+        r2 = p2.add_run(value)
+        r2.font.size = Pt(12)
+        r2.bold = True
+        r2.font.color.rgb = RGBColor(15, 43, 70)
+    document.add_paragraph().paragraph_format.space_after = Pt(4)
+
+
+def _add_callout_box(document, text: str, *, accent_hex: str = "0EA5A4", fill_hex: str = "F4FAFC") -> None:
+    """带左侧强调竖线的摘要/提示卡片框。"""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt, RGBColor
+
+    tbl = document.add_table(rows=1, cols=1)
+    tbl.autofit = True
+    cell = tbl.cell(0, 0)
+    tc_pr = cell._tc.get_or_add_tcPr()
+    shade = OxmlElement("w:shd")
+    shade.set(qn("w:fill"), fill_hex)
+    tc_pr.append(shade)
+    borders = OxmlElement("w:tcBorders")
+    for side, color, sz in (("left", accent_hex, "24"), ("top", fill_hex, "4"), ("right", fill_hex, "4"), ("bottom", fill_hex, "4")):
+        edge = OxmlElement(f"w:{side}")
+        edge.set(qn("w:val"), "single")
+        edge.set(qn("w:sz"), sz)
+        edge.set(qn("w:color"), color)
+        borders.append(edge)
+    tc_pr.append(borders)
+    margins = OxmlElement("w:tcMar")
+    for edge, val in (("top", "120"), ("bottom", "120"), ("left", "180"), ("right", "160")):
+        node = OxmlElement(f"w:{edge}")
+        node.set(qn("w:w"), val)
+        node.set(qn("w:type"), "dxa")
+        margins.append(node)
+    tc_pr.append(margins)
+
+    p = cell.paragraphs[0]
+    p.paragraph_format.space_after = Pt(0)
+    r = p.add_run(text)
+    r.font.size = Pt(10)
+    r.font.color.rgb = RGBColor(30, 41, 59)
+    document.add_paragraph().paragraph_format.space_after = Pt(3)
+
+
+def _add_header_footer(document, imagery_id: str) -> None:
+    """为报告添加专业页眉与带动态页码的页脚。"""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt, RGBColor
+
+    section = document.sections[0]
+    hp = section.header.paragraphs[0]
+    hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    hr = hp.add_run(f"Agent-RS 遥感影像专题分析报告  |  影像 {imagery_id}")
+    hr.font.size = Pt(8.5)
+    hr.font.color.rgb = RGBColor(100, 116, 139)
+
+    fp = section.footer.paragraphs[0]
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    fr1 = fp.add_run("第 ")
+    fr1.font.size = Pt(8.5)
+    fr1.font.color.rgb = RGBColor(100, 116, 139)
+    for field_name in ("PAGE",):
+        fld = OxmlElement("w:fldSimple")
+        fld.set(qn("w:instr"), field_name)
+        fp._p.append(fld)
+    fr2 = fp.add_run(" 页 / 共 ")
+    fr2.font.size = Pt(8.5)
+    fr2.font.color.rgb = RGBColor(100, 116, 139)
+    fld_total = OxmlElement("w:fldSimple")
+    fld_total.set(qn("w:instr"), "NUMPAGES")
+    fp._p.append(fld_total)
+    fr3 = fp.add_run(" 页")
+    fr3.font.size = Pt(8.5)
+    fr3.font.color.rgb = RGBColor(100, 116, 139)
+
+
+def _actionable_recommendations(analyses: list[dict[str, Any]]) -> list[str]:
+    types = {_analysis_type(entry) for entry in analyses}
+    recs: list[str] = []
+    if types & {"change_detection", "active_fires"}:
+        recs.append("【应急响应与复核】建议优先针对变化检测/火点高值区调取高分辨率光学或无人机影像做现场核验，并结合空间叠置清单排查周边关键建筑与道路。")
+    if "spatial_overlay" in types:
+        recs.append("【重点设施排查】已通过参考建筑矢量（Overture GERS / OSM）定位受影响建筑清单，建议按受影响面积由大到小逐栋核查结构安全与设施损毁情况。")
+    if types & {"instance_segmentation", "eo_foundation_segment", "segmentation"}:
+        recs.append("【解译精度抽检】建议对模型分割的高密度区域或边缘区域做小样本目视复核，必要时导出掩膜 GeoTIFF 至 GIS 桌面软件进行矢量修编。")
+    if "detection" in types:
+        recs.append("【目标动态监测】目标检测结果可作为单期态势基线；如需掌握目标进出变化，建议引入多时相影像进行周期性对比。")
+    if types & {"ndvi", "spectral_index", "water_mask"}:
+        recs.append("【生态环境跟踪】光谱指数与水体提取结果受季节与成像几何影响，建议结合同季节历史影像建立长期动态监测序列。")
+    if not recs:
+        recs.append("【后续建议】可结合业务需求进一步叠加多时相变化检测、目标检测或 Overture 建筑空间叠置分析，完善决策支撑。")
+    return recs
+
+
 def _render_report_docx(
     output_path: Path,
     *,
@@ -303,28 +534,34 @@ def _render_report_docx(
     generated_at: datetime,
     artifact_dir: Path | None = None,
 ) -> None:
-    """把真实结构化结果、产物预览和边界说明写成完整 Word 报告。"""
+    """把真实结构化结果、产物预览和边界说明写成结构丰富的专业 Word 报告。"""
     from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
 
     document = Document()
     _configure_document(document)
+    _add_header_footer(document, imagery_id)
     meta = imagery_meta or {}
     ts_text = generated_at.strftime("%Y-%m-%d %H:%M UTC")
     findings = _summary_findings(analyses)
+    artifact_rows = _artifact_rows(analyses)
 
-    title = document.add_heading("遥感影像综合分析报告", level=0)
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle = document.add_paragraph()
-    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle.add_run(f"影像 {imagery_id}    生成时间 {ts_text}")
+    _add_cover_banner(document, imagery_id=imagery_id, ts_text=ts_text, analysis_count=len(analyses))
+
+    size_text = f"{meta.get('width', '—')}×{meta.get('height', '—')}" if meta.get("width") and meta.get("height") else "已归档"
+    bands_text = f"{meta.get('band_count') or meta.get('bands') or '—'} 波段"
+    _add_kpi_cards(document, [
+        ("完成分析项", f"{len(analyses)} 项"),
+        ("影像规格", f"{size_text} · {bands_text}"),
+        ("核心量化发现", f"{len(findings)} 条"),
+        ("派生成果文件", f"{len(artifact_rows)} 个"),
+    ])
 
     document.add_heading("报告摘要", level=1)
     opening = f"本报告汇总影像 {imagery_id} 在当前对话中已经完成的 {len(analyses)} 项有效分析。"
     if findings:
-        opening += "核心结果包括：" + "；".join(findings[:3]) + "。"
+        opening += "核心结果包括：" + "；".join(findings[:4]) + "。"
     opening += "报告中的数值、图表和成果文件均来自平台实际保存的分析结果。"
-    document.add_paragraph(opening)
+    _add_callout_box(document, opening)
 
     document.add_heading("一 影像与分析范围", level=1)
     info_rows = _imagery_info_rows(imagery_id, meta, analyses)
@@ -366,13 +603,19 @@ def _render_report_docx(
             document.add_paragraph(finding, style="List Bullet")
     else:
         document.add_paragraph("当前结果不足以形成进一步的综合判断。")
-    document.add_paragraph(
-        "不同分析项反映的是同一影像的不同属性。目标分割和检测描述模型识别对象，"
-        "光谱指数及掩膜描述像素统计，二者不能在缺少实地样本时相互替代或直接作为测绘真值。"
+    _add_callout_box(
+        document,
+        "方法学交叉说明：不同分析项反映同一影像的不同属性。目标分割、基础模型与目标检测描述模型识别对象，"
+        "光谱指数、变化检测及掩膜描述像素物理统计，空间叠置关联外部参考矢量；在缺少实地样本时不可直接等同于测绘真值。",
+        accent_hex="1F4E78",
+        fill_hex="F2F6FA",
     )
 
+    document.add_heading("业务应用与复核建议", level=2)
+    for rec in _actionable_recommendations(analyses):
+        document.add_paragraph(rec, style="List Bullet")
+
     document.add_heading("五 成果文件", level=1)
-    artifact_rows = _artifact_rows(analyses)
     if artifact_rows:
         _add_table(document, ("分析项", "成果类型", "文件"), artifact_rows)
     else:
@@ -422,10 +665,75 @@ def _render_analysis_entry(document, entry: dict[str, Any], no: int) -> bool:
         if geo_type == "clip_reproject":
             _render_clip_reproject(document, geo, no)
             return True
+        if geo_type == "change_detection":
+            _render_change_detection(document, geo, no)
+            return True
+        if geo_type == "spatial_overlay":
+            _render_spatial_overlay(document, geo, no)
+            return True
+        if geo_type == "eo_foundation_segment":
+            _render_eo_foundation(document, geo, no)
+            return True
+        if geo_type == "active_fires":
+            _render_active_fires(document, geo, no)
+            return True
     if isinstance(tool, dict) and tool.get("type") == "raster_inspect":
         _render_raster_inspect(document, tool, no)
         return True
     return False
+
+
+def _render_change_detection(document, geo: dict[str, Any], no: int) -> None:
+    mode = str(geo.get("mode") or "change").upper()
+    document.add_heading(f"{no}. 多时相变化检测（{mode}）", level=2)
+    document.add_paragraph(
+        f"对比影像：{geo.get('imagery_id', '—')} → {geo.get('after_imagery_id', '—')}；"
+        f"显著变化总面积：{geo.get('changed_area_ha', 0)} 公顷（占比 {float(geo.get('changed_ratio') or 0) * 100:.2f}%）。"
+    )
+    classes = [c for c in (geo.get("classes") or []) if isinstance(c, dict)]
+    if classes:
+        _add_table(
+            document,
+            ("变化分级", "像元数", "占比", "估算面积（公顷）"),
+            [(str(c.get("label", "—")), str(c.get("pixels", "—")), f"{float(c.get('ratio') or 0) * 100:.2f}%", str(c.get("area_ha", "—"))) for c in classes],
+        )
+
+
+def _render_spatial_overlay(document, geo: dict[str, Any], no: int) -> None:
+    document.add_heading(f"{no}. 受影响建筑空间叠置评估（{geo.get('asset_source', 'overture')}）", level=2)
+    document.add_paragraph(
+        f"核查参考资产：{geo.get('total_assets_checked', 0)} 栋；受影响资产：{geo.get('affected_count', 0)} 栋；"
+        f"掩膜与建筑重叠总面积：{geo.get('affected_area_m2', 0)} 平方米。"
+    )
+    top = [item for item in (geo.get("top_affected") or []) if isinstance(item, dict)]
+    if top:
+        _add_table(
+            document,
+            ("资产标识（GERS/OSM）", "名称", "类别", "重叠面积（㎡）"),
+            [(str(t.get("id", "—")), str(t.get("name", "—")), str(t.get("class", "—")), str(t.get("affected_area_m2", "—"))) for t in top[:10]],
+        )
+
+
+def _render_eo_foundation(document, geo: dict[str, Any], no: int) -> None:
+    document.add_heading(f"{no}. 地理空间基础模型专向解译（{geo.get('model_name', 'Prithvi-EO-2.0')}）", level=2)
+    document.add_paragraph(
+        f"专向任务：{geo.get('task', '—')}；目标检出占比：{float(geo.get('positive_ratio') or 0) * 100:.2f}%（{geo.get('positive_pixels', 0)} 像元）。"
+    )
+
+
+def _render_active_fires(document, geo: dict[str, Any], no: int) -> None:
+    document.add_heading(f"{no}. NASA FIRMS 近实时活跃火点监测（{geo.get('sensor', 'VIIRS')}）", level=2)
+    document.add_paragraph(
+        f"回溯周期：近 {geo.get('days', 3)} 天；火点总数：{geo.get('total_hotspots', 0)} 个"
+        f"（高置信度 {geo.get('high_confidence_count', 0)} 个）；最高火辐射功率：{geo.get('max_frp_mw', 0)} MW。"
+    )
+    hotspots = [h for h in (geo.get("top_hotspots") or []) if isinstance(h, dict)]
+    if hotspots:
+        _add_table(
+            document,
+            ("经度", "纬度", "辐射功率（MW）", "置信度", "探测时间（UTC）"),
+            [(str(h.get("lon", "—")), str(h.get("lat", "—")), str(h.get("frp_mw", "—")), str(h.get("confidence", "—")), str(h.get("acq_utc", "—"))) for h in hotspots[:8]],
+        )
 
 
 def _render_segmentation(document, geo: dict[str, Any], no: int) -> None:
@@ -547,6 +855,23 @@ def _render_raster_inspect(document, tool: dict[str, Any], no: int) -> None:
         ])
 
 
+def _water_fraction(stats: dict[str, Any], field: str) -> str | None:
+    """New artifacts carry exact counts. Historical artifacts may only have a rounded percentage."""
+    total = stats.get("total_pixels")
+    count = stats.get(field.removesuffix("_pct") + "_pixels")
+    if field != "nodata_pct" and (stats.get("valid_pixels") == 0
+            or (stats.get("nodata_pct") == 100 and "valid_pixels" not in stats)):
+        return None
+    if type(total) is int and total > 0 and type(count) is int and 0 <= count <= total:
+        return format_pixel_fraction(count, total)
+    value = stats.get(field)
+    if not _number(value) or not 0 <= value <= 100:
+        return None
+    if value == 0:
+        return "约 0.00%（历史记录仅保存占比）"
+    return "<0.01%" if value < 0.01 else f"{value:.2f}%"
+
+
 def _render_mask(document, geo: dict[str, Any], no: int) -> None:
     water = geo.get("type") == "water_mask"
     document.add_heading(f"{no}. {'水体掩膜' if water else '云与阴影分析'}", level=2)
@@ -560,7 +885,11 @@ def _render_mask(document, geo: dict[str, Any], no: int) -> None:
     rows = []
     for key, label in labels.items():
         value = stats.get(key)
-        if _number(value):
+        if water and key in {"water_pct", "non_water_pct", "nodata_pct"}:
+            fraction = _water_fraction(stats, key)
+            if fraction is not None:
+                rows.append((label, fraction))
+        elif _number(value):
             rows.append((label, f"{value:.2f}%" if key.endswith("_pct") else f"{value:.4g}"))
     _add_table(document, ("统计项", "数值"), rows)
     if stats.get("total_pixels") is not None and stats.get("valid_pixels") is not None:
@@ -572,8 +901,10 @@ def _render_mask(document, geo: dict[str, Any], no: int) -> None:
             document.add_paragraph(f"依据传感器质量产品：{stats.get('quality_type', '未记录')}；解码版本：{stats.get('method_version', '未记录')}。QA标记存在自身误差，不代表实测晴空。")
         else:
             document.add_paragraph("历史结果缺少质量方法来源，不作为已验证的云/云影判断。")
-    if water and _number(stats.get("water_pct")):
-        document.add_paragraph(f"分析网格中模型判定为水体的像素占 {stats['water_pct']:.2f}%。")
+    if water:
+        fraction = _water_fraction(stats, "water_pct")
+        if fraction is not None:
+            document.add_paragraph(f"分析网格中判定为水体的像素占 {fraction}。")
     if not water and _number(stats.get("clear_pct")):
         document.add_paragraph(f"QA未标记云/云影的像素占 {stats['clear_pct']:.2f}%；质量标记不能单独保证所有像素适合定量分析。")
 
@@ -838,9 +1169,9 @@ def _summary_findings(analyses: list[dict[str, Any]]) -> list[str]:
             if _number(stats.get("mean")):
                 findings.append(f"{name} 均值为 {stats['mean']:.4g}，范围 {_fmt_number(stats.get('min'))} 至 {_fmt_number(stats.get('max'))}")
         elif result_type == "water_mask":
-            water = (payload.get("stats") or {}).get("water_pct")
-            if _number(water):
-                findings.append(f"水体掩膜判定水体像素占 {water:.2f}%")
+            fraction = _water_fraction(payload.get("stats") or {}, "water_pct")
+            if fraction is not None:
+                findings.append(f"水体掩膜判定水体像素占 {fraction}")
         elif result_type == "cloud_mask":
             stats = payload.get("stats") or {}
             if _number(stats.get("clear_pct")):
@@ -849,6 +1180,23 @@ def _summary_findings(analyses: list[dict[str, Any]]) -> list[str]:
             count = (payload.get("stats") or {}).get("block_count")
             if count is not None:
                 findings.append(f"文字识别得到 {count} 个文本块")
+        elif result_type == "change_detection":
+            mode = str(payload.get("mode") or "change").upper()
+            findings.append(
+                f"多时相变化检测（{mode}）识别显著变化面积 {payload.get('changed_area_ha', 0)} 公顷（占比 {float(payload.get('changed_ratio') or 0) * 100:.2f}%）"
+            )
+        elif result_type == "spatial_overlay":
+            findings.append(
+                f"空间叠置评估识别受影响建筑 {payload.get('affected_count', 0)} 栋（重叠面积 {payload.get('affected_area_m2', 0)} ㎡）"
+            )
+        elif result_type == "eo_foundation_segment":
+            findings.append(
+                f"基础模型（{payload.get('model_name', 'Prithvi-EO-2.0')}）{payload.get('task', '')} 检出占比 {float(payload.get('positive_ratio') or 0) * 100:.2f}%"
+            )
+        elif result_type == "active_fires":
+            findings.append(
+                f"NASA FIRMS 近实时监测到 {payload.get('total_hotspots', 0)} 个火点（最高 FRP {payload.get('max_frp_mw', 0)} MW）"
+            )
     return list(dict.fromkeys(findings))
 
 
@@ -901,6 +1249,8 @@ def _analysis_label(entry: dict[str, Any]) -> str:
         "raster_inspect": "影像质检", "instance_segmentation": "SAM3 实例分割", "segmentation": "历史地物分类",
         "detection": "目标检测", "ndvi": "NDVI", "spectral_index": "光谱指数", "water_mask": "水体掩膜",
         "cloud_mask": "云与阴影", "composite": "波段组合", "ocr": "文字识别", "clip_reproject": "裁剪与重投影",
+        "change_detection": "多时相变化检测", "spatial_overlay": "受灾建筑空间叠置",
+        "eo_foundation_segment": "基础模型专向解译", "active_fires": "近实时火点监测",
     }
     payload = entry.get("geospatial_result") or entry.get("tool_result") or {}
     if isinstance(payload, dict) and payload.get("type") == "spectral_index":

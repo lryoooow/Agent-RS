@@ -18,6 +18,7 @@ import { type Roi } from "../lib/roi";
 import type {
   ChatResponse,
   ChatTurn,
+  GeospatialActiveFiresResult,
   GeospatialResult,
   GeospatialSceneSearchResult,
   ProviderConfig,
@@ -196,6 +197,7 @@ export function useChatController({
       const data = (await res.json()) as ChatResponse;
       if (epoch !== requestEpoch.current) return;
       if (data.conversation_id) setConversationId(data.conversation_id);
+      if (data.map_target) onMapControl?.(data.map_target);
       appendAssistantResponse(setTurns, data);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
@@ -254,10 +256,6 @@ export function useChatController({
   // 成功则追加一张可下载的报告卡片；失败给一条 system 提示。生成中用 reportPending 防重复点击。
   async function generateReport(imageryId?: string) {
     const activeConversationId = conversationIdRef.current;
-    if (!activeConversationId) {
-      addSystemNote("当前还没有可生成报告的对话上下文。");
-      return;
-    }
     if (reportPending) return;
     const epoch = requestEpoch.current;
     setReportPending(true);
@@ -287,6 +285,7 @@ export function useChatController({
   function loadConversation(
     nextConversationId: string,
     messages: { role: string; content: string; status?: string; metadata?: Record<string, unknown> | null }[],
+    workspaceState?: { active_imagery_id?: string | null } | null,
   ) {
     abortRef.current?.abort();
     ++requestEpoch.current;
@@ -312,13 +311,34 @@ export function useChatController({
       });
     turnsRef.current = restored;
     setTurns(restored);
+    const savedImageryId =
+      workspaceState && typeof workspaceState.active_imagery_id === "string" && workspaceState.active_imagery_id.trim()
+        ? workspaceState.active_imagery_id.trim()
+        : null;
     const lastSelection = [...messages].reverse().find((m) => "active_imagery_id" in (m.metadata ?? {}) || parseGeospatialResult(m.metadata?.geospatial_result)?.type === "preview");
     const previewSelection = lastSelection ? parseGeospatialResult(lastSelection.metadata?.geospatial_result) : undefined;
     const restoredSelection = lastSelection && "active_imagery_id" in (lastSelection.metadata ?? {})
       ? (typeof lastSelection.metadata?.active_imagery_id === "string" ? lastSelection.metadata.active_imagery_id : null)
       : previewSelection?.type === "preview" ? previewSelection.imagery_id : null;
-    selectImagery(lastSelection ? restoredSelection : latestGeospatialContext(restored));
+    selectImagery(savedImageryId ?? (lastSelection ? restoredSelection : latestGeospatialContext(restored)));
     setConversationId(nextConversationId);
+  }
+
+  function restoreSessionSnapshot(snapshot: {
+    conversationId: string | null;
+    turns: ChatTurn[];
+    activeImageryId: string | null;
+  }) {
+    abortRef.current?.abort();
+    ++requestEpoch.current;
+    busyRef.current = false;
+    setActiveStream(false);
+    setLoading(false);
+    const restored = snapshot.turns.map((t) => ({ ...t, restored: true }));
+    turnsRef.current = restored;
+    setTurns(restored);
+    selectImagery(snapshot.activeImageryId);
+    setConversationId(snapshot.conversationId);
   }
 
   return {
@@ -339,15 +359,20 @@ export function useChatController({
     addGeospatialResult,
     generateReport,
     loadConversation,
+    restoreSessionSnapshot,
   };
 }
 
 function latestGeospatialContext(turns: ChatTurn[]) {
-  // 影像检索卡片（scene_search）没有 imagery_id，不能当"当前影像"注入。
+  // 影像检索卡片（scene_search）与火点监测（active_fires）没有 imagery_id，不能当"当前影像"注入。
   const turn = [...turns].reverse().find(
     (item): item is ChatTurn & {
-      geospatialResult: Exclude<GeospatialResult, GeospatialSceneSearchResult>;
-    } => !!item.geospatialResult && item.geospatialResult.type !== "scene_search" && item.geospatialResult.type !== "report",
+      geospatialResult: Exclude<GeospatialResult, GeospatialSceneSearchResult | GeospatialActiveFiresResult>;
+    } =>
+      !!item.geospatialResult &&
+      item.geospatialResult.type !== "scene_search" &&
+      item.geospatialResult.type !== "active_fires" &&
+      item.geospatialResult.type !== "report",
   );
   return turn?.geospatialResult.imagery_id ?? null;
 }

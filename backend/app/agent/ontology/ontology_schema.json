@@ -8,259 +8,305 @@
       "name": "用户请求",
       "description": "ChatRequest / TurnInput",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "query",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "conversation_id",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "active_imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "analysis_source",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "region",
       "name": "分析选区",
       "description": "AnalysisROI",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "kind",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "bbox",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "rel",
           "type": "array",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "satellite_scene",
       "name": "卫星场景",
       "description": "SceneRecord / 用户场景缓存",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "key",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "source",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "item_id",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "satellite",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "datetime",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "cloud_cover",
           "type": "double",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "bbox",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "band_assets",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "quality_assets",
           "type": "object",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "imagery",
       "name": "遥感影像",
       "description": "影像仓储 / metadata.json",
       "origin": "platform",
-      "color": "#38bdf8",
       "properties": [
         {
           "name": "imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "filename",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "owner_user_id",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "width",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "height",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "band_count",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "crs",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "bounds",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "band_roles",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "alpha_bands",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "band_calibration",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "quality_mask",
           "type": "object",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#38bdf8",
+      "parent": null
     },
     {
       "id": "analysis_result",
       "name": "分析结果",
       "description": "ToolRunResult / 对话历史",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "type",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "stats",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "result_url",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "bounds",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "execution",
           "type": "object",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "raster_profile",
       "name": "影像质检",
       "description": "raster_inspect 返回值",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "capabilities",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "per_band_stats",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "band_roles",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "source_grid",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "analysis_grid",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "resampled",
           "type": "boolean",
+          "description": "",
           "is_identifier": false
         }
       ],
+      "color": "#14b8a6",
       "parent": "analysis_result"
     },
     {
@@ -268,49 +314,57 @@
       "name": "地物分类与提取",
       "description": "SAM3 多概念实例分割；包括建筑、森林、水体、道路、农田",
       "origin": "platform",
-      "color": "#a78bfa",
       "properties": [
         {
           "name": "imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "concepts",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "instance_count",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "counts",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "union_pixels",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "area_m2",
           "type": "double",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "mask_url",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "vector_url",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
       ],
+      "color": "#a78bfa",
       "parent": "analysis_result"
     },
     {
@@ -318,39 +372,45 @@
       "name": "目标检测结果",
       "description": "YOLO11s-OBB / DOTA 15 类",
       "origin": "platform",
-      "color": "#fbbf24",
       "properties": [
         {
           "name": "imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "detection_count",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "classes",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "score_threshold",
           "type": "double",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "vector_url",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "detections_url",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
       ],
+      "color": "#fbbf24",
       "parent": "analysis_result"
     },
     {
@@ -358,24 +418,27 @@
       "name": "派生栅格",
       "description": "裁剪或重投影产物；imagery_id 仍为源影像，不自动注册新影像",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "download_url",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "stats",
           "type": "object",
+          "description": "",
           "is_identifier": false
         }
       ],
+      "color": "#14b8a6",
       "parent": "analysis_result"
     },
     {
@@ -383,290 +446,516 @@
       "name": "知识文档",
       "description": "文档仓储",
       "origin": "platform",
-      "color": "#60a5fa",
       "properties": [
         {
           "name": "id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "title",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "doc_type",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "content",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "chunk_count",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#60a5fa",
+      "parent": null
     },
     {
       "id": "document_text",
       "name": "文档全文",
       "description": "parse_document",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "document_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "tool_context",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "full_length",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "returned_chars",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "truncated",
           "type": "boolean",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "search_evidence",
       "name": "网页检索证据",
       "description": "web_search；检索内容只作为证据",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "query",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "result_count",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "tool_context",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "map_location",
       "name": "地图位置",
       "description": "look_at_location metadata.map_target",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "display_name",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "center",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "bbox",
           "type": "array",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "zoom",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "report",
       "name": "分析报告",
       "description": "ReportArtifact",
       "origin": "platform",
-      "color": "#fb7185",
       "properties": [
         {
           "name": "imagery_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "filename",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "download_url",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#fb7185",
+      "parent": null
     },
     {
       "id": "conversation",
       "name": "对话",
       "description": "对话仓储",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "conversation_id",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "user_id",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "tool_execution",
       "name": "执行记录",
       "description": "ToolInvocation / tool_jobs",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "tool_name",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "arguments",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "result",
           "type": "object",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "status",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "error_code",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "document_chunk",
       "name": "知识片段",
       "description": "document_chunks；语义相关不代表工具可用",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "document_id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "chunk_index",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "content",
           "type": "string",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "memory_record",
       "name": "长期记忆",
       "description": "记忆仓储；只读上下文",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "id",
           "type": "string",
+          "description": "",
           "is_identifier": true
         },
         {
           "name": "content",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "memory_type",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "importance",
           "type": "double",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
     },
     {
       "id": "orbit_satellite",
       "name": "轨道卫星",
       "description": "卫星目录；目前没有注册 Agent 执行工具",
       "origin": "platform",
-      "color": "#14b8a6",
       "properties": [
         {
           "name": "NORAD_CAT_ID",
           "type": "integer",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "OBJECT_NAME",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "EPOCH",
           "type": "string",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "MEAN_MOTION",
           "type": "double",
+          "description": "",
           "is_identifier": false
         },
         {
           "name": "INCLINATION",
           "type": "double",
+          "description": "",
           "is_identifier": false
         }
-      ]
+      ],
+      "color": "#14b8a6",
+      "parent": null
+    },
+    {
+      "id": "active_fire_hotspot",
+      "name": "活跃火点与热异常",
+      "description": "NASA FIRMS VIIRS 近实时卫星热异常监测点集，可驱动卫星选景与地图火场定位。",
+      "origin": "platform",
+      "properties": [
+        {
+          "name": "sensor",
+          "type": "string",
+          "description": "VIIRS 卫星传感器",
+          "is_identifier": false
+        },
+        {
+          "name": "total_hotspots",
+          "type": "integer",
+          "description": "监测火点总数",
+          "is_identifier": false
+        },
+        {
+          "name": "high_confidence_count",
+          "type": "integer",
+          "description": "高置信度火点数",
+          "is_identifier": false
+        },
+        {
+          "name": "max_frp_mw",
+          "type": "double",
+          "description": "最高火辐射功率 (MW)",
+          "is_identifier": false
+        },
+        {
+          "name": "cluster_bbox",
+          "type": "array",
+          "description": "火点聚集区经纬度外包框",
+          "is_identifier": false
+        }
+      ],
+      "color": "#f97316",
+      "parent": null
+    },
+    {
+      "id": "change_map",
+      "name": "多时相变化图",
+      "description": "双期遥感影像配准差分产物（dNBR 火烧严重度 / dNDVI 植被变化 / dNDWI 洪涝扩张）。",
+      "origin": "platform",
+      "properties": [
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "变化检测模式",
+          "is_identifier": false
+        },
+        {
+          "name": "after_imagery_id",
+          "type": "string",
+          "description": "后期对比影像 ID",
+          "is_identifier": false
+        },
+        {
+          "name": "changed_area_ha",
+          "type": "double",
+          "description": "显著变化总面积（公顷）",
+          "is_identifier": false
+        },
+        {
+          "name": "mask_filename",
+          "type": "string",
+          "description": "变化掩膜 GeoTIFF 文件名",
+          "is_identifier": false
+        }
+      ],
+      "color": "#ef4444",
+      "parent": "analysis_result"
+    },
+    {
+      "id": "foundation_mask",
+      "name": "基础模型专向掩膜",
+      "description": "Prithvi-EO-2.0（TerraTorch）地理空间基础模型输出的洪涝、过火区或农作物分割掩膜。",
+      "origin": "platform",
+      "properties": [
+        {
+          "name": "task",
+          "type": "string",
+          "description": "专向任务（flood/burn_scars/crop_landcover）",
+          "is_identifier": false
+        },
+        {
+          "name": "model_name",
+          "type": "string",
+          "description": "基础模型检查点名称",
+          "is_identifier": false
+        },
+        {
+          "name": "positive_ratio",
+          "type": "double",
+          "description": "检出目标像元占比",
+          "is_identifier": false
+        },
+        {
+          "name": "mask_filename",
+          "type": "string",
+          "description": "掩膜 GeoTIFF 文件名",
+          "is_identifier": false
+        }
+      ],
+      "color": "#a855f7",
+      "parent": "land_cover_result"
+    },
+    {
+      "id": "reference_asset",
+      "name": "参考建筑与设施（GERS/OSM）",
+      "description": "来自 Overture Maps（GERS 持久化实体标识）或 OSM 的三维建筑轮廓、楼高与设施类别底座。",
+      "origin": "platform",
+      "properties": [
+        {
+          "name": "source",
+          "type": "string",
+          "description": "参考数据源（overture/osm）",
+          "is_identifier": false
+        },
+        {
+          "name": "gers_id",
+          "type": "string",
+          "description": "Overture GERS 全球实体标识",
+          "is_identifier": true
+        },
+        {
+          "name": "building_class",
+          "type": "string",
+          "description": "建筑/设施类别",
+          "is_identifier": false
+        },
+        {
+          "name": "height_m",
+          "type": "double",
+          "description": "建筑高度（米）",
+          "is_identifier": false
+        }
+      ],
+      "color": "#06b6d4",
+      "parent": null
+    },
+    {
+      "id": "impact_assessment",
+      "name": "受灾设施叠置评估",
+      "description": "将遥感解译掩膜与参考建筑矢量求交，输出受影响栋数、分类构成、重叠面积与重点资产清单。",
+      "origin": "platform",
+      "properties": [
+        {
+          "name": "asset_source",
+          "type": "string",
+          "description": "叠置参考源",
+          "is_identifier": false
+        },
+        {
+          "name": "affected_count",
+          "type": "integer",
+          "description": "受影响建筑总数",
+          "is_identifier": false
+        },
+        {
+          "name": "affected_area_m2",
+          "type": "double",
+          "description": "掩膜与建筑重叠总面积（㎡）",
+          "is_identifier": false
+        },
+        {
+          "name": "geojson_url",
+          "type": "string",
+          "description": "受影响资产 GeoJSON 下载地址",
+          "is_identifier": false
+        }
+      ],
+      "color": "#10b981",
+      "parent": "analysis_result"
     }
   ],
   "relationships": [
@@ -826,49 +1115,145 @@
     {
       "id": "selects",
       "name": "选择分析影像",
+      "description": "",
+      "origin": "platform",
       "source_entity": "request",
       "target_entity": "imagery",
-      "origin": "platform",
       "cardinality": "one-to-many"
     },
     {
       "id": "scopes_to",
       "name": "限定分析范围",
+      "description": "",
+      "origin": "platform",
       "source_entity": "request",
       "target_entity": "region",
-      "origin": "platform",
       "cardinality": "one-to-many"
     },
     {
       "id": "contains_results",
       "name": "保存分析结果",
+      "description": "",
+      "origin": "platform",
       "source_entity": "conversation",
       "target_entity": "analysis_result",
-      "origin": "platform",
       "cardinality": "one-to-many"
     },
     {
       "id": "produces",
       "name": "产出",
+      "description": "",
+      "origin": "platform",
       "source_entity": "tool_execution",
       "target_entity": "analysis_result",
-      "origin": "platform",
       "cardinality": "one-to-many"
     },
     {
       "id": "contains_chunks",
       "name": "包含",
+      "description": "",
+      "origin": "platform",
       "source_entity": "document",
       "target_entity": "document_chunk",
-      "origin": "platform",
       "cardinality": "one-to-many"
     },
     {
       "id": "provides_context",
       "name": "提供上下文",
+      "description": "",
+      "origin": "platform",
       "source_entity": "memory_record",
       "target_entity": "request",
+      "cardinality": "one-to-many"
+    },
+    {
+      "id": "rel_query_active_fires",
+      "name": "近实时火点监测",
+      "description": "按地名或经纬度检索近 1-10 天 VIIRS 活跃热异常。",
       "origin": "platform",
+      "source_entity": "request",
+      "target_entity": "active_fire_hotspot",
+      "cardinality": "one-to-many"
+    },
+    {
+      "id": "rel_fire_triggers_scene",
+      "name": "驱动火场选景",
+      "description": "以活跃火点聚集区 bbox 自动检索灾前/灾后卫星影像。",
+      "origin": "platform",
+      "source_entity": "active_fire_hotspot",
+      "target_entity": "satellite_scene",
+      "cardinality": "one-to-many"
+    },
+    {
+      "id": "rel_fire_locates_map",
+      "name": "联动飞至火场",
+      "description": "将监测到的火点中心与外包框同步至三维工作台地图。",
+      "origin": "platform",
+      "source_entity": "active_fire_hotspot",
+      "target_entity": "map_location",
+      "cardinality": "one-to-one"
+    },
+    {
+      "id": "rel_change_detection",
+      "name": "双期多时相变化检测",
+      "description": "对齐灾前/灾后双期影像计算 dNBR/dNDVI/dNDWI 分级变化图。",
+      "origin": "platform",
+      "source_entity": "imagery",
+      "target_entity": "change_map",
+      "cardinality": "one-to-many"
+    },
+    {
+      "id": "rel_eo_foundation_segment",
+      "name": "基础模型专向分割",
+      "description": "调用 Prithvi-EO-2.0（TerraTorch）执行洪涝/过火区/农作物分割。",
+      "origin": "platform",
+      "source_entity": "imagery",
+      "target_entity": "foundation_mask",
+      "cardinality": "one-to-many"
+    },
+    {
+      "id": "rel_foundation_fallback_change",
+      "name": "无GPU光谱降级替代",
+      "description": "当基础模型推理框未启用时，可降级为双期光谱差分变化检测。",
+      "origin": "platform",
+      "source_entity": "foundation_mask",
+      "target_entity": "change_map",
+      "cardinality": "many-to-many"
+    },
+    {
+      "id": "rel_spatial_overlay_assets",
+      "name": "受灾建筑空间叠置",
+      "description": "将水体/过火/变化/分割掩膜与参考建筑求交，量化受影响设施。",
+      "origin": "platform",
+      "source_entity": "analysis_result",
+      "target_entity": "impact_assessment",
+      "cardinality": "one-to-many"
+    },
+    {
+      "id": "rel_reference_feeds_overlay",
+      "name": "提供空间资产底座",
+      "description": "向空间叠置算子提供带 GERS/OSM 标识与高度的建筑矢量。",
+      "origin": "platform",
+      "source_entity": "reference_asset",
+      "target_entity": "impact_assessment",
+      "cardinality": "many-to-many"
+    },
+    {
+      "id": "rel_location_loads_3d",
+      "name": "加载周边3D白模",
+      "description": "根据地图定位或选区加载周边 100-2000m 立体三维建筑模型。",
+      "origin": "platform",
+      "source_entity": "map_location",
+      "target_entity": "reference_asset",
+      "cardinality": "one-to-many"
+    },
+    {
+      "id": "rel_orbit_guides_scene",
+      "name": "过境轨道协同选景",
+      "description": "结合轨道卫星过境窗口与覆盖区协同筛选目标卫星影像。",
+      "origin": "platform",
+      "source_entity": "orbit_satellite",
+      "target_entity": "satellite_scene",
       "cardinality": "one-to-many"
     }
   ],
@@ -1128,8 +1513,8 @@
             "field": "entity.cached",
             "op": "eq",
             "value": true,
-            "message": "场景不存在、已过期或不属于当前用户",
-            "when": {}
+            "when": {},
+            "message": "场景不存在、已过期或不属于当前用户"
           }
         ],
         "parameter_bindings": {
@@ -1169,8 +1554,8 @@
               "red",
               "nir"
             ],
-            "message": "需要确认波段：red/nir",
-            "when": {}
+            "when": {},
+            "message": "需要确认波段：red/nir"
           }
         ],
         "parameter_bindings": {
@@ -1195,10 +1580,10 @@
               "green",
               "nir"
             ],
-            "message": "需要确认波段：green/nir",
             "when": {
               "index_type": "ndwi"
-            }
+            },
+            "message": "需要确认波段：green/nir"
           },
           {
             "field": "entity.resolved_roles",
@@ -1207,10 +1592,10 @@
               "green",
               "swir1"
             ],
-            "message": "需要确认波段：green/swir1",
             "when": {
               "index_type": "mndwi"
-            }
+            },
+            "message": "需要确认波段：green/swir1"
           },
           {
             "field": "entity.resolved_roles",
@@ -1219,10 +1604,10 @@
               "nir",
               "swir1"
             ],
-            "message": "需要确认波段：nir/swir1",
             "when": {
               "index_type": "ndbi"
-            }
+            },
+            "message": "需要确认波段：nir/swir1"
           },
           {
             "field": "entity.resolved_roles",
@@ -1232,10 +1617,10 @@
               "red",
               "nir"
             ],
-            "message": "需要确认波段：blue/red/nir",
             "when": {
               "index_type": "evi"
-            }
+            },
+            "message": "需要确认波段：blue/red/nir"
           },
           {
             "field": "entity.resolved_roles",
@@ -1244,10 +1629,10 @@
               "red",
               "nir"
             ],
-            "message": "需要确认波段：red/nir",
             "when": {
               "index_type": "savi"
-            }
+            },
+            "message": "需要确认波段：red/nir"
           },
           {
             "field": "entity.resolved_roles",
@@ -1256,10 +1641,10 @@
               "green",
               "nir"
             ],
-            "message": "需要确认波段：green/nir",
             "when": {
               "index_type": "gndvi"
-            }
+            },
+            "message": "需要确认波段：green/nir"
           },
           {
             "field": "entity.resolved_roles",
@@ -1268,10 +1653,10 @@
               "nir",
               "swir1"
             ],
-            "message": "需要确认波段：nir/swir1",
             "when": {
               "index_type": "ndmi"
-            }
+            },
+            "message": "需要确认波段：nir/swir1"
           },
           {
             "field": "entity.resolved_roles",
@@ -1280,10 +1665,10 @@
               "nir",
               "swir2"
             ],
-            "message": "需要确认波段：nir/swir2",
             "when": {
               "index_type": "nbr"
-            }
+            },
+            "message": "需要确认波段：nir/swir2"
           },
           {
             "field": "entity.resolved_roles",
@@ -1292,10 +1677,10 @@
               "red",
               "nir"
             ],
-            "message": "需要确认波段：red/nir",
             "when": {
               "index_type": "msavi"
-            }
+            },
+            "message": "需要确认波段：red/nir"
           },
           {
             "field": "entity.resolved_roles",
@@ -1306,37 +1691,37 @@
               "nir",
               "swir1"
             ],
-            "message": "需要确认波段：blue/red/nir/swir1",
             "when": {
               "index_type": "bsi"
-            }
+            },
+            "message": "需要确认波段：blue/red/nir/swir1"
           },
           {
             "field": "entity.reflectance_ready",
             "op": "eq",
             "value": true,
-            "message": "该指数需要可用反射率定标",
             "when": {
               "index_type": "evi"
-            }
+            },
+            "message": "该指数需要可用反射率定标"
           },
           {
             "field": "entity.reflectance_ready",
             "op": "eq",
             "value": true,
-            "message": "该指数需要可用反射率定标",
             "when": {
               "index_type": "savi"
-            }
+            },
+            "message": "该指数需要可用反射率定标"
           },
           {
             "field": "entity.reflectance_ready",
             "op": "eq",
             "value": true,
-            "message": "该指数需要可用反射率定标",
             "when": {
               "index_type": "msavi"
-            }
+            },
+            "message": "该指数需要可用反射率定标"
           }
         ],
         "parameter_bindings": {
@@ -1362,10 +1747,10 @@
               "green",
               "blue"
             ],
-            "message": "需要确认波段：red/green/blue",
             "when": {
               "mode": "true_color"
-            }
+            },
+            "message": "需要确认波段：red/green/blue"
           },
           {
             "field": "entity.resolved_roles",
@@ -1375,10 +1760,10 @@
               "red",
               "green"
             ],
-            "message": "需要确认波段：nir/red/green",
             "when": {
               "mode": "false_color"
-            }
+            },
+            "message": "需要确认波段：nir/red/green"
           }
         ],
         "parameter_bindings": {
@@ -1404,8 +1789,8 @@
               "green",
               "blue"
             ],
-            "message": "需要确认波段：red/green/blue",
-            "when": {}
+            "when": {},
+            "message": "需要确认波段：red/green/blue"
           }
         ],
         "parameter_bindings": {
@@ -1431,8 +1816,8 @@
               "green",
               "blue"
             ],
-            "message": "需要确认波段：red/green/blue",
-            "when": {}
+            "when": {},
+            "message": "需要确认波段：red/green/blue"
           }
         ],
         "parameter_bindings": {
@@ -1454,10 +1839,10 @@
             "field": "entity.quality_available",
             "op": "eq",
             "value": true,
-            "message": "需要可信 QA/SCL 质量产品，缺少时不能自动改为启发式",
             "when": {
               "method": "quality"
-            }
+            },
+            "message": "需要可信 QA/SCL 质量产品，缺少时不能自动改为启发式"
           },
           {
             "field": "entity.resolved_roles",
@@ -1468,10 +1853,10 @@
               "blue",
               "nir"
             ],
-            "message": "需要确认波段：red/green/blue/nir",
             "when": {
               "method": "heuristic"
-            }
+            },
+            "message": "需要确认波段：red/green/blue/nir"
           }
         ],
         "parameter_bindings": {
@@ -1496,15 +1881,15 @@
               "green",
               "nir"
             ],
-            "message": "需要确认波段：green/nir",
-            "when": {}
+            "when": {},
+            "message": "需要确认波段：green/nir"
           },
           {
             "field": "entity.reflectance_ready",
             "op": "eq",
             "value": true,
-            "message": "水体阈值计算需要反射率定标",
-            "when": {}
+            "when": {},
+            "message": "水体阈值计算需要反射率定标"
           }
         ],
         "parameter_bindings": {
@@ -1545,10 +1930,10 @@
               "green",
               "blue"
             ],
-            "message": "需要确认波段：red/green/blue",
             "when": {
               "grayscale": false
-            }
+            },
+            "message": "需要确认波段：red/green/blue"
           }
         ],
         "parameter_bindings": {
@@ -1585,8 +1970,8 @@
             "field": "entity.reportable",
             "op": "eq",
             "value": true,
-            "message": "需要本对话中同一影像的真实分析结果",
-            "when": {}
+            "when": {},
+            "message": "需要本对话中同一影像的真实分析结果"
           }
         ],
         "parameter_bindings": {
@@ -1620,6 +2005,65 @@
         "parameter_bindings": {},
         "output_entities": [
           "search_evidence"
+        ]
+      },
+      {
+        "id": "action_query_active_fires",
+        "name": "近实时活跃火点检索",
+        "description": "调用 NASA FIRMS VIIRS API 监测全球热异常与火辐射功率，并联动地图飞至火场。",
+        "origin": "platform",
+        "tool_name": "query_active_fires",
+        "relationship_id": "rel_query_active_fires",
+        "preconditions": [],
+        "parameter_bindings": {},
+        "output_entities": [
+          "active_fire_hotspot",
+          "map_location"
+        ]
+      },
+      {
+        "id": "action_change_detection",
+        "name": "双期多时相变化检测",
+        "description": "自动对齐双期影像执行 USGS dNBR / dNDVI / dNDWI / 辐射变化分级检测。",
+        "origin": "platform",
+        "tool_name": "change_detection",
+        "relationship_id": "rel_change_detection",
+        "preconditions": [],
+        "parameter_bindings": {
+          "imagery_id": "entity.imagery_id"
+        },
+        "output_entities": [
+          "change_map"
+        ]
+      },
+      {
+        "id": "action_eo_foundation_segment",
+        "name": "Prithvi-EO-2.0 专向解译",
+        "description": "基于 6 波段 HLS/Sentinel-2 影像调用地理空间基础模型执行洪涝/野火/农作物分割。",
+        "origin": "platform",
+        "tool_name": "eo_foundation_segment",
+        "relationship_id": "rel_eo_foundation_segment",
+        "preconditions": [],
+        "parameter_bindings": {
+          "imagery_id": "entity.imagery_id"
+        },
+        "output_entities": [
+          "foundation_mask"
+        ]
+      },
+      {
+        "id": "action_spatial_overlay_assets",
+        "name": "受灾设施空间叠置统计",
+        "description": "将遥感分析掩膜与 Overture Maps（GERS）/OSM 建筑矢量求交统计受影响设施。",
+        "origin": "platform",
+        "tool_name": "spatial_overlay_assets",
+        "relationship_id": "rel_spatial_overlay_assets",
+        "preconditions": [],
+        "parameter_bindings": {
+          "imagery_id": "entity.imagery_id"
+        },
+        "output_entities": [
+          "impact_assessment"
         ]
       }
     ]

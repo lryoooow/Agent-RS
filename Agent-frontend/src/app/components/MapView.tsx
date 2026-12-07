@@ -1,12 +1,14 @@
-import { syncRasterOverlays } from "../lib/raster-layers";
+import { syncRasterOverlays, syncVectorOverlays } from "../lib/raster-layers";
 import { createSatelliteStyle, LABELS_STORAGE_KEY, readLabelsPreference, setReferenceVisibility } from "../lib/map-style";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Layers, Crosshair, Eye, EyeOff, Plus, Minus, Search, Loader2, SquareDashedMousePointer, Grid3x3, Columns2, Pentagon, MapPin, Ruler, Trash2, ChevronDown, ScanSearch } from "lucide-react";
+import { Boxes, Layers, Crosshair, Eye, EyeOff, Plus, Minus, Search, Loader2, SquareDashedMousePointer, Grid3x3, Columns2, Pentagon, MapPin, Ruler, Trash2, ChevronDown, ScanSearch } from "lucide-react";
 import type { RSLayer } from "../lib/layers";
-import type { MapAnnotation } from "../types";
+import type { MapAnnotation, MapTarget } from "../types";
+import type { NearbyRequest, Place } from "../lib/nearby-buildings";
+import { NearbyBuildings } from "./NearbyBuildings";
 import { ImageViewer } from "./ImageViewer";
 import { geoRoiFromCorners, isDegenerateRoi, type PixelRoi, type Roi } from "../lib/roi";
 import { buildGraticule } from "../lib/graticule";
@@ -31,6 +33,7 @@ const DARK_BG = "#0a0e14";
 
 export function MapView({
   mapRef: externalMapRef,
+  mapCommand,
   layers,
   activeImageryId,
   roi,
@@ -42,6 +45,7 @@ export function MapView({
 }: {
   principalId?: string | null;
   mapRef?: React.MutableRefObject<MapLibreMap | null>;
+  mapCommand?: MapTarget | null;
   layers: RSLayer[];
   activeImageryId?: string | null;
   roi: Roi | null;
@@ -63,6 +67,12 @@ export function MapView({
   const [searchText, setSearchText] = useState("");
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const searchController = useRef<AbortController | null>(null);
+  const [place, setPlace] = useState<Place | null>(null);
+  const [nearby, setNearby] = useState<NearbyRequest | null>(null);
+  const viewingBuildings = nearby !== null;
+  const returnAngle = useRef<{ pitch: number; bearing: number } | null>(null);
+  const nearbyButton = useRef<HTMLButtonElement>(null);
   // geo 框选：拖拽态用屏幕像素矩形显示，松手 unproject 成经纬度 bbox。
   const [selectMode, setSelectMode] = useState(false);
   const drawRef = useRef<{ x0: number; y0: number } | null>(null);
@@ -102,20 +112,63 @@ export function MapView({
   // 可见的叠加结果图层（非 imagery），用于判断卷帘是否可用：需要至少 1 个结果图层叠在底图/影像上。
   const overlayCount = layers.filter((l) => l.visible && l.kind !== "imagery").length;
 
+  const closeNearby = useCallback(() => {
+    if (returnAngle.current) mapRef.current?.jumpTo(returnAngle.current);
+    returnAngle.current = null;
+    setNearby(null);
+  }, []);
+
+  const openNearby = useCallback((next: NearbyRequest) => {
+    const map = mapRef.current;
+    if (!map) return;
+    returnAngle.current ??= { pitch: map.getPitch(), bearing: map.getBearing() };
+    setSelectMode(false);
+    setDrawMode(null);
+    setSwipe(false);
+    setNearby(next);
+  }, []);
+
+  useEffect(() => {
+    if (nearby?.mode === "bbox" && (roi?.kind !== "geo" || nearby.bbox.some((v, i) => v !== roi.bbox[i]))) {
+      closeNearby();
+    }
+  }, [nearby, roi, closeNearby]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapCommand || !ready) return;
+    searchController.current?.abort();
+    setSearching(false);
+    setSearchError(null);
+    searchMarkerRef.current?.remove();
+    if (mapCommand.view === "buildings_3d") {
+      setPlace({ center: mapCommand.center, label: mapCommand.label });
+      openNearby({ mode: "radius", center: mapCommand.center, radius_m: mapCommand.radius_m, label: mapCommand.label });
+    } else {
+      closeNearby();
+      setPlace({ center: mapCommand.center, label: "对话定位" });
+      if (mapCommand.bbox) map.fitBounds(mapCommand.bbox, { padding: 48, duration: 900 });
+      else map.flyTo({ center: mapCommand.center, zoom: mapCommand.zoom ?? 11, duration: 900 });
+    }
+  }, [mapCommand, ready, closeNearby, openNearby]);
+
   // 地名搜索：Nominatim 公开地理编码（无需 key），取首个结果 flyTo 并落一个临时标记。
   const runSearch = async () => {
     const q = searchText.trim();
     const map = mapRef.current;
     if (!q || searching || !map) return;
+    const controller = new AbortController();
+    searchController.current = controller;
     setSearching(true);
     setSearchError(null);
     try {
       const url =
         "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" +
         encodeURIComponent(q);
-      const resp = await fetch(url, { headers: { "Accept-Language": "zh-CN,zh" } });
+      const resp = await fetch(url, { signal: controller.signal, headers: { "Accept-Language": "zh-CN,zh" } });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data: Array<{ lon: string; lat: string }> = await resp.json();
+      const data: Array<{ lon: string; lat: string; display_name?: string }> = await resp.json();
+      if (controller.signal.aborted) return;
       if (!data.length) {
         setSearchError("未找到该位置");
         return;
@@ -130,19 +183,36 @@ export function MapView({
       searchMarkerRef.current = new maplibregl.Marker({ color: "#2dd4bf" })
         .setLngLat([lng, lat])
         .addTo(map);
-      map.flyTo({ center: [lng, lat], zoom: 12, duration: 900 });
+      const found: Place = { center: [lng, lat], label: data[0].display_name?.trim() || q };
+      setPlace(found);
+      if (returnAngle.current) {
+        const latestNearby = nearbyRef.current;
+        openNearby({ ...found, mode: "radius", radius_m: latestNearby?.mode === "radius" ? latestNearby.radius_m : 1000 });
+      } else {
+        map.flyTo({ center: found.center, zoom: 12, duration: 900 });
+      }
     } catch {
-      setSearchError("搜索失败，请重试");
+      if (!controller.signal.aborted) setSearchError("搜索失败，请重试");
     } finally {
-      setSearching(false);
+      if (!controller.signal.aborted) setSearching(false);
     }
   };
 
-  // 带地理坐标的图层走 image source 叠加；无坐标的走缩略图兜底。
+  // 带地理坐标的图层走 image source 叠加；矢量火点/叠置走 geojson source 叠加；无坐标的走缩略图兜底。
   const geoLayers = useMemo(() => layers.filter(
     (l): l is RSLayer & { bounds: [number, number, number, number] } =>
       l.visible && Array.isArray(l.bounds) && l.bounds.length === 4 && !!l.url,
   ), [layers]);
+  const vectorLayers = useMemo(
+    () => layers.filter((l) => l.visible && Boolean(l.vectorData)),
+    [layers],
+  );
+  const geoLayersRef = useRef(geoLayers);
+  geoLayersRef.current = geoLayers;
+  const vectorLayersRef = useRef(vectorLayers);
+  vectorLayersRef.current = vectorLayers;
+  const nearbyRef = useRef(nearby);
+  nearbyRef.current = nearby;
   const thumbnailLayers = layers.filter(
     (l) => l.imageryId === activeImageryId && l.visible && (!Array.isArray(l.bounds) || l.bounds.length !== 4) && !!l.url,
   );
@@ -161,13 +231,17 @@ export function MapView({
       const center = map.getCenter();
       setCoords([center.lng, center.lat]);
     });
+    map.on("movestart", (event) => {
+      if (event.originalEvent) setPlace(null);
+    });
     map.on("zoom", () => setZoom(map.getZoom()));
     // 比例尺（左下，公制）；深色样式由全局 CSS 覆盖。
     const scaleCtrl = new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" });
     map.addControl(scaleCtrl, "bottom-left");
     map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
     scaleCtrlRef.current = scaleCtrl;
-    map.on("load", () => {
+    // Local imagery can be shown as soon as the style accepts sources, even while the basemap is unavailable.
+    map.once("style.load", () => {
       setReady(true);
       map.resize();
     });
@@ -177,6 +251,7 @@ export function MapView({
       externalMapRef.current = map;
     }
     return () => {
+      searchController.current?.abort();
       map.remove();
       mapRef.current = null;
       if (externalMapRef) {
@@ -409,12 +484,13 @@ export function MapView({
   // 切换绘图模式：再点同一模式→退出；与框选互斥；切换时丢弃未完成草稿。
   const toggleDrawMode = useCallback(
     (mode: "polygon" | "point" | "line_string") => {
+      closeNearby();
       draftRef.current = [];
       renderDraft();
       setSelectMode(false);
       setDrawMode((prev) => (prev === mode ? null : mode));
     },
-    [renderDraft],
+    [closeNearby, renderDraft],
   );
 
   // D3 绘图交互：按 drawMode 重注册 click/dblclick → 回调天然读到最新 drawMode，经 ref 读写已提交标注（无 stale-closure）。
@@ -489,13 +565,71 @@ export function MapView({
 
     // 首次出现某影像时 fitBounds 一次（之后不再打断用户视图）。
     const focus = geoLayers.find((l) => l.imageryId === activeImageryId && l.kind === "imagery") ?? (!activeImageryId ? geoLayers[geoLayers.length - 1] : undefined);
-    if (focus && fittedRef.current !== focus.imageryId) {
+    if (!viewingBuildings && focus && fittedRef.current !== focus.imageryId) {
       const [west, south, east, north] = focus.bounds;
+      setPlace(null);
       map.fitBounds([west, south, east, north], { padding: 48, duration: 700 });
       fittedRef.current = focus.imageryId;
     }
     if (geoLayers.length === 0) fittedRef.current = null;
-  }, [geoLayers, ready, activeImageryId]);
+  }, [geoLayers, ready, activeImageryId, viewingBuildings]);
+
+  // 同步矢量叠加层（NASA FIRMS 活跃火点 + 受影响建筑空间叠置），与右侧图层显隐/透明度联动。
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    syncVectorOverlays(map, vectorLayers);
+
+    const activeFireLayerIds = vectorLayers
+      .filter((l) => l.vectorStyle === "active_fires")
+      .map((l) => `rs-vec-core-${l.id}`)
+      .filter((id) => Boolean(map.getLayer(id)));
+    if (activeFireLayerIds.length === 0) return;
+
+    const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: "240px" });
+    const onFireClick = (e: maplibregl.MapMouseEvent) => {
+      if (drawMode || selectMode) return;
+      const features = map.queryRenderedFeatures(e.point, { layers: activeFireLayerIds });
+      const feat = features[0];
+      if (!feat || feat.geometry.type !== "Point") return;
+      const props = (feat.properties || {}) as Record<string, unknown>;
+      const [lon, lat] = feat.geometry.coordinates as [number, number];
+      const frp = typeof props.frp_mw === "number" ? props.frp_mw : Number(props.frp_mw || 0);
+      const conf = String(props.confidence || "-");
+      const utc = String(props.acq_utc || "-");
+      const el = document.createElement("div");
+      el.style.cssText = "font-family: ui-monospace, monospace; font-size: 11px; line-height: 1.5; color: #f8fafc; background: #0f172a; padding: 6px 8px; border-radius: 6px;";
+      el.innerHTML =
+        `<div style="font-weight:600;color:#fb923c;margin-bottom:2px;">活跃火点 / 热异常</div>` +
+        `<div>坐标：${lon.toFixed(4)}, ${lat.toFixed(4)}</div>` +
+        `<div>辐射功率：${Number.isFinite(frp) ? frp.toFixed(2) : "-"} MW</div>` +
+        `<div>置信度：${conf.replace(/[<>&"]/g, "")}</div>` +
+        `<div>探测时间：${utc.replace(/[<>&"]/g, "")}</div>`;
+      popup.setLngLat([lon, lat]).setDOMContent(el).addTo(map);
+    };
+    const onEnter = () => { if (!drawMode && !selectMode) map.getCanvas().style.cursor = "pointer"; };
+    const onLeave = () => { if (!drawMode && !selectMode) map.getCanvas().style.cursor = ""; };
+    map.on("click", onFireClick);
+    for (const lid of activeFireLayerIds) {
+      map.on("mouseenter", lid, onEnter);
+      map.on("mouseleave", lid, onLeave);
+    }
+    return () => {
+      popup.remove();
+      map.off("click", onFireClick);
+      for (const lid of activeFireLayerIds) {
+        map.off("mouseenter", lid, onEnter);
+        map.off("mouseleave", lid, onLeave);
+      }
+    };
+  }, [vectorLayers, ready, drawMode, selectMode]);
+
+  // 当叠加层隐藏或移除导致卷帘条件不满足时，自动关闭卷帘避免卡死。
+  useEffect(() => {
+    if (swipe && (overlayCount < 1 || geoLayers.length < 2)) {
+      setSwipe(false);
+    }
+  }, [swipe, overlayCount, geoLayers.length]);
 
   // 卷帘对比：懒实例化第二张地图（仅 swipe 开启时创建、关闭即销毁）。
   // 第二张图渲染「底图 + 除最上结果图层外的所有 geo 图层」，主图渲染全部图层；
@@ -506,7 +640,6 @@ export function MapView({
     if (!primary || !ready || !ref2.current) return;
     if (!swipe) return;
 
-    const compareLayers = geoLayers.slice(0, -1); // 去掉最上面那个结果图层
     const second = new maplibregl.Map({
       container: ref2.current,
       style: createSatelliteStyle(labels),
@@ -518,8 +651,8 @@ export function MapView({
       interactive: false, // 由主图驱动，避免双向拖拽打架
     });
 
-    second.on("load", () => {
-      syncRasterOverlays(second, compareLayers, absoluteUrl);
+    second.once("style.load", () => {
+      syncRasterOverlays(second, geoLayersRef.current.slice(0, -1), absoluteUrl);
     });
 
     // 主图移动 → 同步第二图相机。
@@ -539,7 +672,14 @@ export function MapView({
       second.remove();
       mapRef2.current = null;
     };
-  }, [swipe, ready, geoLayers, labels]);
+  }, [swipe, ready, labels]);
+
+  // 图层显隐或透明度变化时，仅同步第二张地图的叠加层而不销毁重建 WebGL 上下文。
+  useEffect(() => {
+    const second = mapRef2.current;
+    if (!swipe || !second || !second.isStyleLoaded()) return;
+    syncRasterOverlays(second, geoLayers.slice(0, -1), absoluteUrl);
+  }, [swipe, geoLayers]);
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-background">
@@ -611,10 +751,11 @@ export function MapView({
           onPointerUp={() => {
             const map = mapRef.current;
             if (map && drawRef.current && drawRect) {
-              const a = map.unproject([drawRect.x0, drawRect.y0]);
-              const b = map.unproject([drawRect.x1, drawRect.y1]);
+              const a = map.unproject([drawRect.x0, drawRect.y0]).wrap();
+              const b = map.unproject([drawRect.x1, drawRect.y1]).wrap();
               const next = geoRoiFromCorners([a.lng, a.lat], [b.lng, b.lat]);
               if (!isDegenerateRoi(next)) {
+                setPlace(null);
                 onSelectRegion(next);
                 setSelectMode(false);
               }
@@ -637,13 +778,14 @@ export function MapView({
         </div>
       )}
 
-      {/* 地名搜索框（左上角，避开右侧图层面板） */}
-      <div className="absolute left-4 top-4 z-10 w-[240px] max-w-[calc(100%-2rem)]">
-        <div className="flex items-center gap-1.5 rounded-full border border-border bg-card/80 px-3 py-1.5 backdrop-blur-md focus-within:border-primary/50">
+      {/* 地名搜索与周边 3D 工具栏（左上角，避开右侧图层面板） */}
+      <div className="pointer-events-none absolute left-4 top-4 z-[25] max-w-[calc(100%-2rem)]">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 w-[clamp(10rem,20vw,17rem)] items-center gap-2 rounded-xl border border-border bg-card/90 px-3.5 py-2 shadow-lg backdrop-blur-md focus-within:border-primary/60">
           {searching ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+            <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
           ) : (
-            <Search className="size-3.5 shrink-0 text-muted-foreground" />
+            <Search className="size-4 shrink-0 text-muted-foreground" />
           )}
           <input
             value={searchText}
@@ -652,30 +794,55 @@ export function MapView({
               if (searchError) setSearchError(null);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void runSearch();
               }
             }}
             placeholder="搜索地点，回车定位"
-            className="w-full bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+            aria-label="搜索地点"
+            className="w-full bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
         </div>
+        <button type="button" ref={nearbyButton} aria-expanded={!!nearby} aria-controls="nearby-buildings-panel"
+          disabled={!ready || searching}
+          className={`flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-[13px] font-medium shadow-lg backdrop-blur-md transition-all disabled:opacity-60 ${
+            nearby
+              ? "border-primary bg-primary/20 text-primary ring-1 ring-primary/40"
+              : "border-primary/40 bg-card/95 text-foreground hover:border-primary hover:bg-primary/10 hover:text-primary"
+          }`}
+          onClick={() => {
+            if (nearby) { closeNearby(); return; }
+            if (!place && roi?.kind === "geo") {
+              openNearby({ mode: "bbox", bbox: roi.bbox, label: "地图框选区域" });
+              return;
+            }
+            const map = mapRef.current;
+            if (map) openNearby({ mode: "radius", radius_m: 1000,
+              ...(place ?? { center: map.getCenter().wrap().toArray(), label: "地图中心" }) });
+          }}><Boxes size={17} aria-hidden="true" />周边 3D</button>
+        </div>
         {searchError && (
-          <div className="mt-1 rounded-md bg-card/80 px-2.5 py-1 text-[11px] text-destructive backdrop-blur-md">
+          <div className="mt-1.5 rounded-lg bg-card/90 px-3 py-1.5 text-[11px] text-destructive shadow backdrop-blur-md">
             {searchError}
           </div>
         )}
+        {nearby && mapRef.current && <div className="pointer-events-auto w-[340px] max-w-[calc(100vw-2rem)]">
+          <NearbyBuildings map={mapRef.current} request={nearby} geoRoi={roi?.kind === "geo" ? roi : null}
+            onChange={openNearby} onClose={() => { closeNearby(); nearbyButton.current?.focus(); }} />
+        </div>}
       </div>
 
       {/* 无地理坐标结果：可交互查看器（滚轮缩放/拖拽平移/框选），替代旧的静态图兜底 */}
       {thumbnailLayers.length > 0 && (
+        <div hidden={!!nearby}>
         <ImageViewer
           layers={thumbnailLayers}
           roi={roi && roi.kind === "pixel" ? (roi as PixelRoi) : null}
           onSelectRegion={(pixelRoi) => onSelectRegion(pixelRoi)}
           onClearRegion={onClearRegion}
         />
+        </div>
       )}
 
       {/* subtle vignette */}
@@ -745,7 +912,7 @@ export function MapView({
         {/* 卷帘对比：需至少一个结果图层叠在底图/影像上 */}
         {overlayCount >= 1 && geoLayers.length >= 2 && (
           <button
-            onClick={() => setSwipe((v) => !v)}
+            onClick={() => { closeNearby(); setSwipe((v) => !v); }}
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-[11px] backdrop-blur-md transition-colors ${
               swipe
                 ? "border-primary/50 bg-primary/10 text-primary"
@@ -760,6 +927,9 @@ export function MapView({
         <button
           onClick={() => {
             const map = mapRef.current;
+            closeNearby();
+            setPlace(null);
+            searchMarkerRef.current?.remove();
             const focus = geoLayers.find((l) => l.imageryId === activeImageryId && l.kind === "imagery") ?? (!activeImageryId ? geoLayers[geoLayers.length - 1] : undefined);
             if (map && focus) {
               const [west, south, east, north] = focus.bounds;
@@ -777,6 +947,7 @@ export function MapView({
         {/* geo 框选：选「分析聚焦区」。底图与影像均可用（不再门控）。与绘图模式互斥。 */}
         <button
           onClick={() => {
+            closeNearby();
             setSelectMode((v) => !v);
             setDrawMode(null); // 与绘图互斥
             draftRef.current = [];

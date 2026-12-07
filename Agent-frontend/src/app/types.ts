@@ -246,6 +246,92 @@ export type GeospatialClipReprojectResult = GeospatialBaseResult & {
   execution?: ToolExecutionInfo;
 };
 
+export type GeospatialChangeDetectionResult = GeospatialBaseResult & {
+  type: "change_detection";
+  mode: string;
+  after_imagery_id: string;
+  tif_url?: string | null;
+  mask_filename?: string | null;
+  changed_area_ha: number;
+  changed_ratio: number;
+  classes: { code?: number; label: string; pixels?: number; area_ha: number; ratio: number; color?: string }[];
+  execution?: ToolExecutionInfo | null;
+};
+
+export type ActiveFireHotspot = {
+  lat: number;
+  lon: number;
+  frp_mw: number;
+  confidence?: string;
+  acq_utc?: string;
+  daynight?: string;
+};
+
+export type ActiveFiresSummaryMeta = {
+  sensor?: string;
+  days?: number;
+  place_label?: string | null;
+  data_source?: string | null;
+  total_hotspots: number;
+  high_confidence_count: number;
+  max_frp_mw: number;
+  latest_detection_utc?: string;
+  cluster_bbox?: number[] | null;
+  query_bbox?: number[] | null;
+};
+
+export type GeospatialSpatialOverlayResult = {
+  type: "spatial_overlay";
+  imagery_id: string | null;
+  mask_filename?: string | null;
+  buffer_radius_m?: number | null;
+  evaluated_hotspot_count?: number | null;
+  asset_source: string;
+  fallback_note?: string | null;
+  geojson_url?: string | null;
+  affected_geojson?: GeoJSON.FeatureCollection | null;
+  hotspots?: ActiveFireHotspot[];
+  active_fires_summary?: ActiveFiresSummaryMeta | null;
+  map_target?: Record<string, unknown> | null;
+  bounds: [number, number, number, number] | null;
+  total_assets_checked: number;
+  affected_count: number;
+  affected_area_m2: number;
+  class_breakdown: Record<string, number>;
+  top_affected: { id?: string; name?: string; class?: string; height_m?: number | null; affected_area_m2?: number }[];
+  execution?: ToolExecutionInfo | null;
+};
+
+export type GeospatialActiveFiresResult = {
+  type: "active_fires";
+  sensor: string;
+  days: number;
+  place_label?: string | null;
+  data_source?: string | null;
+  query_bbox?: number[] | null;
+  map_target?: Record<string, unknown> | null;
+  total_hotspots: number;
+  high_confidence_count: number;
+  max_frp_mw: number;
+  mean_frp_mw: number;
+  latest_detection_utc: string;
+  cluster_bbox?: number[] | null;
+  top_hotspots: ActiveFireHotspot[];
+  hotspots?: ActiveFireHotspot[];
+  execution?: ToolExecutionInfo | null;
+};
+
+export type GeospatialEOFoundationResult = GeospatialBaseResult & {
+  type: "eo_foundation_segment";
+  task: string;
+  model_name: string;
+  tif_url?: string | null;
+  mask_filename?: string | null;
+  positive_ratio: number;
+  positive_pixels: number;
+  execution?: ToolExecutionInfo | null;
+};
+
 export type GeospatialResult =
   | GeospatialPreviewResult
   | GeospatialNdviResult
@@ -258,7 +344,11 @@ export type GeospatialResult =
   | GeospatialReportResult
   | GeospatialSceneSearchResult
   | GeospatialOcrResult
-  | GeospatialClipReprojectResult;
+  | GeospatialClipReprojectResult
+  | GeospatialChangeDetectionResult
+  | GeospatialSpatialOverlayResult
+  | GeospatialActiveFiresResult
+  | GeospatialEOFoundationResult;
 
 export type RasterBandStats = {
   band: number;
@@ -340,6 +430,7 @@ export type ChatTurn = ChatMessage & {
 };
 
 export type ChatResponse = {
+  map_target?: MapTarget | null;
   active_imagery_id?: string | null;
   content: string;
   model: string;
@@ -387,6 +478,12 @@ export type ThinkingStrength = "low" | "medium" | "max";
 
 // 对话控图目标：agent 调 look_at_location 后经 map_control 事件下发，前端命令式应用到 mapRef。
 export type MapTarget = {
+  view: "buildings_3d";
+  center: [number, number];
+  radius_m: number;
+  label: string;
+} | {
+  view?: "map";
   center: [number, number]; // [lng, lat]
   zoom?: number;
   bbox?: [[number, number], [number, number]]; // [[swLng, swLat], [neLng, neLat]] → fitBounds

@@ -13,6 +13,7 @@ from app.db.repositories.conversation import (
     get_conversation,
     list_conversations,
     update_conversation_title,
+    update_conversation_workspace_state,
 )
 from app.db.repositories.message import list_conversation_messages
 
@@ -25,6 +26,9 @@ class ConversationItem(BaseModel):
     scenario_id: str | None = None
     model_name: str | None = None
     message_count: int
+    layer_count: int = 0
+    layer_tags: list[str] = Field(default_factory=list)
+    workspace_state: dict[str, Any] = Field(default_factory=dict)
     created_at: str
     updated_at: str
 
@@ -35,6 +39,12 @@ class ConversationListResponse(BaseModel):
 
 class ConversationUpdateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=120)
+
+
+class WorkspaceStateUpdateRequest(BaseModel):
+    active_imagery_id: str | None = None
+    layer_overrides: dict[str, dict[str, Any]] | None = None
+    map_viewport: dict[str, Any] | None = None
 
 
 class ConversationMessageItem(BaseModel):
@@ -50,6 +60,7 @@ class ConversationMessageItem(BaseModel):
 
 class ConversationMessagesResponse(BaseModel):
     messages: list[ConversationMessageItem]
+    workspace_state: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.get("/conversations", response_model=ConversationListResponse)
@@ -68,6 +79,9 @@ async def list_user_conversations(
                 scenario_id=row["scenario_id"],
                 model_name=row["model_name"],
                 message_count=row["message_count"],
+                layer_count=int(row.get("layer_count") or 0),
+                layer_tags=list(row.get("layer_tags") or []),
+                workspace_state=dict(row.get("workspace_state") or {}),
                 created_at=_iso(row["created_at"]),
                 updated_at=_iso(row["updated_at"]),
             )
@@ -90,7 +104,8 @@ async def list_user_conversation_messages(
     pool = await _require_db()
     user_id = get_current_user_id()
     async with pool.acquire() as conn:
-        if not await get_conversation(conn, conversation_id, user_id):
+        conv = await get_conversation(conn, conversation_id, user_id)
+        if not conv:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "CONVERSATION_NOT_FOUND", "message": "Conversation was not found."},
@@ -115,7 +130,8 @@ async def list_user_conversation_messages(
                 created_at=_iso(row["created_at"]),
             )
             for row in rows
-        ]
+        ],
+        workspace_state=dict(conv.get("workspace_state") or {}),
     )
 
 
@@ -136,6 +152,42 @@ async def update_user_conversation(
             conversation_id=conversation_id,
             user_id=get_current_user_id(),
             title=request.title.strip(),
+        )
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "CONVERSATION_NOT_FOUND", "message": "Conversation was not found."},
+        )
+    return {"updated": True}
+
+
+@router.patch("/conversations/{conversation_id}/workspace-state")
+async def save_conversation_workspace_state(
+    conversation_id: str,
+    request: WorkspaceStateUpdateRequest,
+) -> dict[str, bool]:
+    conversation_id = require_uuid(
+        conversation_id,
+        code="CONVERSATION_NOT_FOUND",
+        message="Conversation was not found.",
+    )
+    pool = await _require_db()
+    patch: dict[str, Any] = {}
+    fields = request.model_fields_set
+    if "active_imagery_id" in fields:
+        patch["active_imagery_id"] = request.active_imagery_id
+    if "layer_overrides" in fields and request.layer_overrides is not None:
+        patch["layer_overrides"] = request.layer_overrides
+    if "map_viewport" in fields and request.map_viewport is not None:
+        patch["map_viewport"] = request.map_viewport
+    if not patch:
+        return {"updated": True}
+    async with pool.acquire() as conn:
+        updated = await update_conversation_workspace_state(
+            conn,
+            conversation_id=conversation_id,
+            user_id=get_current_user_id(),
+            workspace_state=patch,
         )
     if not updated:
         raise HTTPException(

@@ -104,7 +104,7 @@ def _imagery_dir(imagery_id: str) -> Path:
 
 
 def _safe_result_path(imagery_id: str, filename: str) -> Path:
-    if "/" in filename or "\\" in filename:
+    if filename in ("", ".", "..") or "/" in filename or "\\" in filename:
         raise api_error(400, "INVALID_FILENAME", "非法文件名。")
     results_root = (_imagery_dir(imagery_id) / "results").resolve()
     result_path = (results_root / filename).resolve()
@@ -185,7 +185,7 @@ def _create_working_tif(source_path: Path, working_path: Path, settings) -> dict
     import rasterio
     from rasterio.enums import ColorInterp, MaskFlags, Resampling
 
-    with rasterio.Env(GDAL_CACHEMAX=64 * 1024 * 1024), rasterio.open(source_path) as src:
+    with rasterio.Env(GDAL_CACHEMAX=64 * 1024 * 1024), rasterio.open(source_path, driver="GTiff") as src:
         _validate_band_budget({"width": src.width, "height": src.height,
             "band_count": src.count, "dtype": src.dtypes[0]}, settings)
         working_width, working_height, resampled = _rescaled_shape(
@@ -548,7 +548,7 @@ async def cleanup_imagery(_admin: dict = Depends(require_admin)) -> CleanupResul
     cutoff = datetime.now(timezone.utc) - timedelta(hours=settings.storage_orphan_max_age_hours)
     removed: list[str] = []
     for entry in root.iterdir():
-        if not entry.is_dir():
+        if not IMAGERY_ID_PATTERN.fullmatch(entry.name) or entry.is_symlink() or not entry.is_dir():
             continue
         meta_file = entry / "metadata.json"
         if meta_file.exists():
@@ -597,23 +597,44 @@ async def get_imagery(imagery_id: str) -> ImageryMetadata:
 @router.delete("/{imagery_id}", response_model=DeleteResult)
 async def delete_imagery(imagery_id: str) -> DeleteResult:
     dest_dir = _imagery_dir(imagery_id)
-    # owner 校验（DB 优先 + json 兜底）。minio 后端本地无 metadata.json 时靠 DB 校验。
-    await _ensure_owned_for_mutation(imagery_id, dest_dir)
-    # per-row 路由（#3）：按该影像写入时的真实后端删对象存储，而非全局 settings。
-    # 全局从 minio 切回 local 后，仍能删掉老 minio 影像的对象（不漏删）。
-    if await _effective_backend(imagery_id) == "minio":
-        await object_store_for("minio").delete_prefix(imagery_id)
-    _safe_rmtree(dest_dir)
+    owner = get_current_user_id()
+    # Resolve ownership and the persisted backend before deleting any bytes.
+    # An unavailable DB cannot establish that this is a legacy local image.
     pool = await fetch_optional_pool()
+    settings = get_settings()
+    if pool is None and (settings.storage_active or settings.storage_backend == "minio"):
+        raise api_error(503, "IMAGERY_DELETE_FAILED", "数据库暂不可用，影像尚未删除，请稍后重试。")
+    row = None
     if pool is not None:
         try:
             async with pool.acquire() as conn:
-                await db_delete_imagery(conn, imagery_id=imagery_id, owner_user_id=get_current_user_id())
+                row = await db_get_imagery(conn, imagery_id=imagery_id)
         except Exception as exc:
             if not is_missing_schema_error(exc):
-                logger.exception("影像 DB 行删除失败：%s", imagery_id)
-    deleted = not dest_dir.exists()
-    return DeleteResult(imagery_id=imagery_id, deleted=deleted)
+                raise api_error(503, "IMAGERY_DELETE_FAILED", "无法核验影像记录，请稍后重试删除。") from exc
+    if row is not None:
+        if row["owner_user_id"] != owner:
+            raise api_error(404, "IMAGERY_NOT_FOUND", "Imagery was not found.")
+    else:
+        await _read_owned_metadata(dest_dir)
+    try:
+        if row is not None and row.get("storage_backend") == "minio":
+            await object_store_for("minio").delete_prefix(imagery_id)
+        # Keep the DB row until all bytes are removed. It authorizes a retry if
+        # object removal or the subsequent DB operation fails partway.
+        if dest_dir.is_symlink() or dest_dir.resolve().parent != _imagery_root().resolve():
+            raise OSError("Unsafe imagery deletion path")
+        try:
+            await asyncio.to_thread(shutil.rmtree, dest_dir)
+        except FileNotFoundError:
+            pass
+        if row is not None:
+            async with pool.acquire() as conn:
+                await db_delete_imagery(conn, imagery_id=imagery_id, owner_user_id=owner)
+    except Exception as exc:
+        logger.exception("影像删除未完成：%s", imagery_id)
+        raise api_error(503, "IMAGERY_DELETE_FAILED", "影像删除尚未完成，请重试以完成剩余清理。") from exc
+    return DeleteResult(imagery_id=imagery_id, deleted=True)
 
 
 async def _ensure_owned_for_mutation(imagery_id: str, dest_dir: Path) -> None:

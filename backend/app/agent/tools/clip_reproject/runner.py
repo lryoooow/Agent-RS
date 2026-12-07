@@ -7,6 +7,7 @@ from app.agent.tools.clip_reproject.formatter import format_clip_reproject_conte
 from app.agent.tools.clip_reproject.schema import ClipReprojectArguments
 from app.agent.tools.common import (
     IMAGERY_ID_PATTERN,
+    classify_rs_tool_failure,
     execution_metadata,
     imagery_not_found_result,
     invalid_imagery_id_result,
@@ -48,7 +49,8 @@ async def run_clip_reproject(args: ClipReprojectArguments) -> ToolRunResult:
         )
     except (FileNotFoundError, asyncio.TimeoutError, MCPCallError) as exc:
         logger.warning("Clip/reproject failed: %s", exc)
-        return _error_result("裁剪/重投影失败，请稍后重试或检查影像与服务状态。", "mcp_error")
+        code, classified_message = classify_rs_tool_failure(exc)
+        return _error_result(classified_message or "裁剪/重投影失败，请稍后重试或检查影像与服务状态。", code)
     except Exception as exc:
         logger.exception("Clip/reproject unexpected error: %s", exc)
         return _error_result("裁剪/重投影失败，请稍后重试或检查影像与服务状态。", "unexpected_error")

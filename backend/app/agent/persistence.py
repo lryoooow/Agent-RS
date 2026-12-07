@@ -47,6 +47,16 @@ class PersistenceContext:
     use_memory: bool = True
 
 
+def derive_conversation_title(user_content: str, *, max_len: int = 28) -> str:
+    """从首条用户消息生成简洁标题，避免所有历史任务都显示为“新对话”。"""
+    collapsed = " ".join((user_content or "").split()).strip()
+    if not collapsed:
+        return "新对话"
+    if len(collapsed) <= max_len:
+        return collapsed
+    return collapsed[: max_len - 1].rstrip("，,、。：:；; ") + "…"
+
+
 async def prepare_persistence(
     request: ChatRequest,
     *,
@@ -92,6 +102,7 @@ async def prepare_persistence(
                         conn,
                         user_id=user_id,
                         settings=settings,
+                        title=derive_conversation_title(context.user_content),
                         model_name=model_name,
                     )
                 context.conversation_id = conversation_id
@@ -170,7 +181,15 @@ async def save_assistant_response(
         logger.exception("Failed to save assistant response.")
         raise ResponsePersistenceError() from exc
     persistence.assistant_message_id = message_id
-    await _touch_after_response(pool, persistence.conversation_id)
+    resolved_imagery = active_imagery_id or (
+        geospatial_result.get("imagery_id") if isinstance(geospatial_result, dict) else None
+    )
+    await _touch_after_response(
+        pool,
+        persistence.conversation_id,
+        user_id=persistence.user_id,
+        active_imagery_id=resolved_imagery,
+    )
     return message_id
 
 
@@ -211,15 +230,38 @@ async def save_streamed_assistant(
     except Exception as exc:
         logger.exception("Failed to save streamed assistant response.")
         raise ResponsePersistenceError() from exc
-    await _touch_after_response(pool, persistence.conversation_id)
+    resolved_imagery = done_payload.get("active_imagery_id") or (
+        geospatial_result.get("imagery_id") if isinstance(geospatial_result, dict) else None
+    )
+    await _touch_after_response(
+        pool,
+        persistence.conversation_id,
+        user_id=persistence.user_id,
+        active_imagery_id=resolved_imagery,
+    )
 
 
-async def _touch_after_response(pool, conversation_id: str | None) -> None:
+async def _touch_after_response(
+    pool,
+    conversation_id: str | None,
+    *,
+    user_id: str | None = None,
+    active_imagery_id: str | None = None,
+) -> None:
     if not conversation_id:
         return
     try:
         async with pool.acquire() as conn:
-            await touch_conversation(conn, conversation_id)
+            if user_id and active_imagery_id:
+                from app.db.repositories.conversation import update_conversation_workspace_state
+                await update_conversation_workspace_state(
+                    conn,
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                    workspace_state={"active_imagery_id": active_imagery_id},
+                )
+            else:
+                await touch_conversation(conn, conversation_id)
     except Exception:
         # The reply is already committed. Sidebar ordering is best effort.
         logger.warning("Reply saved; conversation timestamp update failed.", exc_info=True)
@@ -260,6 +302,7 @@ def schedule_after_response(
     persistence: PersistenceContext,
     *,
     assistant_content: str,
+    ai_config: object | None = None,
 ) -> None:
     if not persistence.conversation_id:
         return
@@ -277,16 +320,17 @@ def schedule_after_response(
             "message embedding",
         )
     if persistence.use_memory and persistence.assistant_message_id:
+        memory_kwargs = {
+            "user_id": persistence.user_id,
+            "conversation_id": persistence.conversation_id,
+            "user_content": persistence.user_content,
+            "assistant_content": assistant_content,
+            "source_message_id": persistence.assistant_message_id,
+        }
+        if ai_config is not None:
+            memory_kwargs["ai_config"] = ai_config
         _track_background_task(
-            asyncio.create_task(
-                maybe_store_memory(
-                    user_id=persistence.user_id,
-                    conversation_id=persistence.conversation_id,
-                    user_content=persistence.user_content,
-                    assistant_content=assistant_content,
-                    source_message_id=persistence.assistant_message_id,
-                )
-            ),
+            asyncio.create_task(maybe_store_memory(**memory_kwargs)),
             "memory extraction",
         )
 

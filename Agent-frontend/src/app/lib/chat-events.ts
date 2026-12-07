@@ -34,6 +34,7 @@ export function createStreamHandlers(
   onConversationId?: (conversationId: string) => void,
   onMapControl?: (target: Record<string, unknown>) => void,
 ): StreamHandlers {
+  let receivedMapControl = false;
   return {
     onMeta: (data) => {
       if (typeof data.conversation_id === "string") {
@@ -55,6 +56,7 @@ export function createStreamHandlers(
       setTurns((prev) => appendThinkingSummary(prev, assistantId, stage));
     },
     onMapControl: (target) => {
+      receivedMapControl = true;
       onMapControl?.(target);
     },
     onAnalysisStatus: (data) => {
@@ -127,6 +129,9 @@ export function createStreamHandlers(
       });
     },
     onDone: (data) => {
+      if (!receivedMapControl && data.map_target && typeof data.map_target === "object") {
+        onMapControl?.(data.map_target as Record<string, unknown>);
+      }
       const geospatialResult = parseGeospatialResult(data.geospatial_result);
       const toolResult = parseToolResult(data.tool_result);
       const finishReason = typeof data.finish_reason === "string" ? data.finish_reason : undefined;
@@ -291,6 +296,136 @@ export function parseGeospatialResult(value: unknown): GeospatialResult | undefi
       notes: Array.isArray(candidate.notes)
         ? candidate.notes.filter((n) => typeof n === "string")
         : undefined,
+    };
+  }
+  if (candidate.type === "spatial_overlay") {
+    const imageryId = typeof candidate.imagery_id === "string" && candidate.imagery_id.trim()
+      ? candidate.imagery_id
+      : null;
+    const rawBounds = candidate.bounds;
+    const bounds = rawBounds == null ? null : isBounds(rawBounds) ? rawBounds : null;
+    const geojson_url = isSafeSameOriginUrl(candidate.geojson_url) ? candidate.geojson_url : null;
+    const rawBreakdown = candidate.class_breakdown && typeof candidate.class_breakdown === "object"
+      ? (candidate.class_breakdown as Record<string, unknown>) : {};
+    const class_breakdown = Object.fromEntries(
+      Object.entries(rawBreakdown).filter((entry): entry is [string, number] => typeof entry[1] === "number"),
+    );
+    const rawFc = candidate.affected_geojson;
+    const affected_geojson =
+      rawFc &&
+      typeof rawFc === "object" &&
+      (rawFc as Record<string, unknown>).type === "FeatureCollection" &&
+      Array.isArray((rawFc as Record<string, unknown>).features)
+        ? (rawFc as GeoJSON.FeatureCollection)
+        : null;
+    const hotspots = parseHotspotList(candidate.hotspots);
+    const rawFireSummary =
+      candidate.active_fires_summary && typeof candidate.active_fires_summary === "object"
+        ? (candidate.active_fires_summary as Record<string, unknown>)
+        : null;
+    const active_fires_summary = rawFireSummary
+      ? {
+          sensor: typeof rawFireSummary.sensor === "string" ? rawFireSummary.sensor : undefined,
+          days: typeof rawFireSummary.days === "number" ? rawFireSummary.days : undefined,
+          place_label: typeof rawFireSummary.place_label === "string" ? rawFireSummary.place_label : null,
+          data_source: typeof rawFireSummary.data_source === "string" ? rawFireSummary.data_source : null,
+          total_hotspots: typeof rawFireSummary.total_hotspots === "number" ? rawFireSummary.total_hotspots : hotspots.length,
+          high_confidence_count: typeof rawFireSummary.high_confidence_count === "number" ? rawFireSummary.high_confidence_count : 0,
+          max_frp_mw: typeof rawFireSummary.max_frp_mw === "number" ? rawFireSummary.max_frp_mw : 0,
+          latest_detection_utc: typeof rawFireSummary.latest_detection_utc === "string" ? rawFireSummary.latest_detection_utc : undefined,
+          cluster_bbox: Array.isArray(rawFireSummary.cluster_bbox) ? rawFireSummary.cluster_bbox.filter((n): n is number => typeof n === "number") : null,
+          query_bbox: Array.isArray(rawFireSummary.query_bbox) ? rawFireSummary.query_bbox.filter((n): n is number => typeof n === "number") : null,
+        }
+      : null;
+    return {
+      type: "spatial_overlay",
+      imagery_id: imageryId,
+      mask_filename: typeof candidate.mask_filename === "string" ? candidate.mask_filename : null,
+      buffer_radius_m: typeof candidate.buffer_radius_m === "number" ? candidate.buffer_radius_m : null,
+      evaluated_hotspot_count: typeof candidate.evaluated_hotspot_count === "number" ? candidate.evaluated_hotspot_count : null,
+      asset_source: typeof candidate.asset_source === "string" ? candidate.asset_source : "osm",
+      fallback_note: typeof candidate.fallback_note === "string" ? candidate.fallback_note : null,
+      geojson_url,
+      affected_geojson,
+      hotspots: hotspots.length > 0 ? hotspots : undefined,
+      active_fires_summary,
+      map_target: candidate.map_target && typeof candidate.map_target === "object" ? (candidate.map_target as Record<string, unknown>) : null,
+      bounds,
+      total_assets_checked: typeof candidate.total_assets_checked === "number" ? candidate.total_assets_checked : 0,
+      affected_count: typeof candidate.affected_count === "number" ? candidate.affected_count : 0,
+      affected_area_m2: typeof candidate.affected_area_m2 === "number" ? candidate.affected_area_m2 : 0,
+      class_breakdown,
+      top_affected: Array.isArray(candidate.top_affected)
+        ? candidate.top_affected.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+        : [],
+      execution: isExecution(candidate.execution) ? candidate.execution : undefined,
+    };
+  }
+  if (candidate.type === "active_fires") {
+    const top_hotspots = parseHotspotList(candidate.top_hotspots);
+    const hotspots = parseHotspotList(candidate.hotspots);
+    return {
+      type: "active_fires",
+      sensor: typeof candidate.sensor === "string" ? candidate.sensor : "VIIRS",
+      days: typeof candidate.days === "number" ? candidate.days : 1,
+      place_label: typeof candidate.place_label === "string" ? candidate.place_label : null,
+      data_source: typeof candidate.data_source === "string" ? candidate.data_source : null,
+      query_bbox: Array.isArray(candidate.query_bbox) ? candidate.query_bbox.filter((n): n is number => typeof n === "number") : null,
+      map_target: candidate.map_target && typeof candidate.map_target === "object" ? (candidate.map_target as Record<string, unknown>) : null,
+      total_hotspots: typeof candidate.total_hotspots === "number" ? candidate.total_hotspots : 0,
+      high_confidence_count: typeof candidate.high_confidence_count === "number" ? candidate.high_confidence_count : 0,
+      max_frp_mw: typeof candidate.max_frp_mw === "number" ? candidate.max_frp_mw : 0,
+      mean_frp_mw: typeof candidate.mean_frp_mw === "number" ? candidate.mean_frp_mw : 0,
+      latest_detection_utc: typeof candidate.latest_detection_utc === "string" ? candidate.latest_detection_utc : "",
+      cluster_bbox: Array.isArray(candidate.cluster_bbox) ? candidate.cluster_bbox.filter((n): n is number => typeof n === "number") : null,
+      top_hotspots,
+      hotspots: hotspots.length > 0 ? hotspots : top_hotspots,
+      execution: isExecution(candidate.execution) ? candidate.execution : undefined,
+    };
+  }
+  if (candidate.type === "change_detection") {
+    if (typeof candidate.imagery_id !== "string" || !isSafeSameOriginUrl(candidate.result_url)) return undefined;
+    const bounds = candidate.bounds == null ? null : isBounds(candidate.bounds) ? candidate.bounds : null;
+    const rawClasses = Array.isArray(candidate.classes) ? candidate.classes : [];
+    return {
+      type: "change_detection",
+      mode: typeof candidate.mode === "string" ? candidate.mode : "dnbr",
+      imagery_id: candidate.imagery_id,
+      after_imagery_id: typeof candidate.after_imagery_id === "string" ? candidate.after_imagery_id : "",
+      result_url: candidate.result_url,
+      tif_url: isSafeSameOriginUrl(candidate.tif_url) ? candidate.tif_url : null,
+      mask_filename: typeof candidate.mask_filename === "string" ? candidate.mask_filename : null,
+      bounds,
+      changed_area_ha: typeof candidate.changed_area_ha === "number" ? candidate.changed_area_ha : 0,
+      changed_ratio: typeof candidate.changed_ratio === "number" ? candidate.changed_ratio : 0,
+      classes: rawClasses
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+        .map((item) => ({
+          code: typeof item.code === "number" ? item.code : undefined,
+          label: typeof item.label === "string" ? item.label : "变化类别",
+          pixels: typeof item.pixels === "number" ? item.pixels : undefined,
+          area_ha: typeof item.area_ha === "number" ? item.area_ha : 0,
+          ratio: typeof item.ratio === "number" ? item.ratio : 0,
+          color: typeof item.color === "string" ? item.color : undefined,
+        })),
+      execution: isExecution(candidate.execution) ? candidate.execution : undefined,
+    };
+  }
+  if (candidate.type === "eo_foundation_segment") {
+    if (typeof candidate.imagery_id !== "string" || !isSafeSameOriginUrl(candidate.result_url)) return undefined;
+    const bounds = candidate.bounds == null ? null : isBounds(candidate.bounds) ? candidate.bounds : null;
+    return {
+      type: "eo_foundation_segment",
+      task: typeof candidate.task === "string" ? candidate.task : "flood",
+      model_name: typeof candidate.model_name === "string" ? candidate.model_name : "Prithvi-EO-2.0",
+      imagery_id: candidate.imagery_id,
+      result_url: candidate.result_url,
+      tif_url: isSafeSameOriginUrl(candidate.tif_url) ? candidate.tif_url : null,
+      mask_filename: typeof candidate.mask_filename === "string" ? candidate.mask_filename : null,
+      bounds,
+      positive_ratio: typeof candidate.positive_ratio === "number" ? candidate.positive_ratio : 0,
+      positive_pixels: typeof candidate.positive_pixels === "number" ? candidate.positive_pixels : 0,
+      execution: isExecution(candidate.execution) ? candidate.execution : undefined,
     };
   }
   if (
@@ -474,6 +609,21 @@ export function parseTaskFailure(value: unknown): TaskFailure | undefined {
       typeof error_code !== "string" || !error_code.trim() ||
       typeof label !== "string" || !label.trim()) return undefined;
   return { tool_name, error_code, label };
+}
+
+function parseHotspotList(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .filter((item) => typeof item.lat === "number" && typeof item.lon === "number")
+    .map((item) => ({
+      lat: item.lat as number,
+      lon: item.lon as number,
+      frp_mw: typeof item.frp_mw === "number" ? item.frp_mw : 0,
+      confidence: typeof item.confidence === "string" ? item.confidence : undefined,
+      acq_utc: typeof item.acq_utc === "string" ? item.acq_utc : undefined,
+      daynight: typeof item.daynight === "string" ? item.daynight : undefined,
+    }));
 }
 
 function parseRasterGrid(value: unknown) {

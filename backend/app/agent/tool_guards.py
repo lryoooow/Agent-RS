@@ -8,12 +8,19 @@ from app.db.pool import fetch_optional_pool
 from app.db.repositories.document import get_document
 
 
-async def validate_tool_access(tool_name: str, arguments: dict[str, Any], user_id: str | None) -> str | None:
-    tool = get_tool(tool_name)
+async def validate_tool_access(
+    tool_name: str,
+    arguments: dict[str, Any],
+    user_id: str | None,
+    *,
+    tool: Any | None = None,
+) -> str | None:
+    if tool is None:
+        tool = get_tool(tool_name)
     if tool_name.startswith("ext_") and not user_id:
         return "owner_required"
     if tool is None:
-        return None
+        return "tool_unavailable"
     if tool.resource_kind == "document":
         if not user_id:
             return "owner_required"
@@ -31,9 +38,12 @@ async def validate_tool_access(tool_name: str, arguments: dict[str, Any], user_i
         except Exception:
             return "document_not_found_or_forbidden"
         return None if document is not None else "document_not_found_or_forbidden"
-    if tool.resource_kind != "imagery":
-        return None
     imagery_id = str(arguments.get("imagery_id") or "")
+    requires_imagery_owner = tool.resource_kind == "imagery" or (
+        tool_name == "spatial_overlay_assets" and bool(imagery_id)
+    )
+    if not requires_imagery_owner:
+        return None
     if not user_id:
         return "owner_required"
     if not await user_owns_imagery(imagery_id, user_id):

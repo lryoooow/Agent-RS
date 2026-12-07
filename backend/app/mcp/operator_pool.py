@@ -2,7 +2,7 @@
 import asyncio
 from pathlib import Path
 import shutil
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import urlsplit
 
 from app.core.settings import get_settings
@@ -45,15 +45,18 @@ async def call_operator(tool, source_path, output_dir, arguments, *, timeout, on
         tool, settings.rs_tools_http_url)
     if not endpoint or not settings.rs_tools_http_workspace or not settings.rs_tools_http_token:
         raise MCPCallError("常驻算子需要配置端点、共享工作目录及访问令牌")
-    client = StreamableHTTPMCPClient(endpoint, allowed_hosts={urlsplit(endpoint).hostname}, operator=True,
+    host = (urlsplit(endpoint).hostname or "").lower()
+    if not host:
+        raise MCPCallError("常驻算子端点无效")
+    client = StreamableHTTPMCPClient(endpoint, allowed_hosts={host}, operator=True,
                 bearer_token=settings.rs_tools_http_token, timeout_seconds=timeout)
     root = Path(settings.rs_tools_http_workspace)
     if not root.is_absolute():
         raise MCPCallError("常驻算子共享目录需要使用绝对路径")
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix="job-", dir=root) as dirname:
-        job = Path(dirname)
+    job = Path(await asyncio.to_thread(mkdtemp, prefix="job-", dir=str(root)))
+    try:
         inputs, outputs = job / "input", job / "output"
         inputs.mkdir()
         outputs.mkdir()
@@ -78,3 +81,5 @@ async def call_operator(tool, source_path, output_dir, arguments, *, timeout, on
             # The worker volume and the user's artifact directory may be different mounts.
             await _publish_from_worker(outputs, output_dir, result)
         return result
+    finally:
+        await asyncio.to_thread(shutil.rmtree, job, True)

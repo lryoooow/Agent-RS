@@ -1,5 +1,5 @@
 import { maskNotice, maskRows, maskTitle, provenanceRows } from "../lib/analysis-results";
-import { BarChart3, CheckCircle2, Crosshair, Download, Eye, FileText, Image as ImageIcon, Layers3, Loader2, PlusCircle, Satellite } from "lucide-react";
+import { BarChart3, CheckCircle2, Crosshair, Download, Eye, FileText, Flame, Image as ImageIcon, Layers3, Loader2, PlusCircle, Satellite } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type {
   GeospatialCompositeResult,
@@ -39,14 +39,148 @@ export function GeospatialSummary({
   if (result.type === "scene_search") {
     return <SceneSearchRow result={result} onPreview={onScenePreview} onImport={onSceneImport} />;
   }
-  // 报告按钮：仅对"有分析数据"的结果卡展示（preview 只是预览图层，无分析内容，不出按钮）。
+  if (result.type === "active_fires") {
+    return (
+      <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-[12px]">
+        <div className="flex items-center gap-2">
+          <Flame className="size-3.5 text-amber-400" />
+          <span className="font-medium text-foreground">
+            {result.place_label ? `${result.place_label}活跃火点` : "NASA FIRMS 活跃火点"} · {result.total_hotspots} 处
+          </span>
+          <span className="ml-auto font-mono text-[10px] text-muted-foreground">{result.sensor} · {result.days}天</span>
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+          <span>高置信度：{result.high_confidence_count}</span>
+          <span>峰值 FRP：{fmt(result.max_frp_mw)} MW</span>
+          {result.latest_detection_utc && <span>最新：{result.latest_detection_utc}</span>}
+        </div>
+        {result.top_hotspots.length > 0 && (
+          <div className="mt-1.5 flex flex-col gap-0.5 border-t border-border/50 pt-1.5 font-mono text-[10px] text-muted-foreground">
+            {result.top_hotspots.slice(0, 3).map((h, i) => (
+              <div key={`${h.lon}-${h.lat}-${i}`} className="flex items-center justify-between gap-2">
+                <span>({h.lon.toFixed(4)}, {h.lat.toFixed(4)})</span>
+                <span className="text-amber-300">FRP {fmt(h.frp_mw)} MW{h.acq_utc ? ` · ${h.acq_utc.slice(5, 16)}` : ""}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {result.data_source && (
+          <p className="mt-1.5 text-[10px] text-muted-foreground/80">{result.data_source}</p>
+        )}
+      </div>
+    );
+  }
+  // 报告按钮：仅对"有分析数据且绑定了影像 ID"的结果卡展示（preview 与无影像火点缓冲区模式不出按钮）。
+  const reportImageryId =
+    "imagery_id" in result && typeof result.imagery_id === "string" && result.imagery_id.length > 0
+      ? result.imagery_id
+      : null;
   const reportButton =
-    onGenerateReport && result.type !== "preview" ? (
+    onGenerateReport && result.type !== "preview" && reportImageryId ? (
       <ReportButton
-        onClick={() => onGenerateReport(result.imagery_id)}
+        onClick={() => onGenerateReport(reportImageryId)}
         pending={reportPending}
       />
     ) : null;
+
+  if (result.type === "change_detection") {
+    return (
+      <div className="mt-2 rounded-lg border border-border bg-background/50 p-2.5 text-[12px]">
+        <div className="flex items-center gap-2">
+          <Layers3 className="size-3.5 text-orange-400" />
+          <span className="font-medium text-foreground">双期变化检测（{result.mode.toUpperCase()}）</span>
+          <span className="ml-auto font-mono text-[10px] text-muted-foreground">{result.imagery_id.slice(0, 8)}</span>
+        </div>
+        <div className="mt-1.5 text-[11px] text-muted-foreground">
+          变化总面积 {fmt(result.changed_area_ha)} 公顷（占比 {fmt(result.changed_ratio * 100)}%）
+        </div>
+        {result.tif_url && (
+          <a href={absoluteUrl(result.tif_url)} download className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-primary underline">
+            <Download className="size-3" />下载变化掩膜 GeoTIFF
+          </a>
+        )}
+        {reportButton}
+      </div>
+    );
+  }
+  if (result.type === "spatial_overlay") {
+    const fireSum = result.active_fires_summary;
+    const classes = Object.entries(result.class_breakdown || {});
+    return (
+      <div className="mt-2 flex flex-col gap-1.5">
+        {fireSum && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2 text-[11.5px]">
+            <div className="flex items-center gap-1.5">
+              <Flame className="size-3.5 text-amber-400" />
+              <span className="font-medium text-foreground">
+                {fireSum.place_label ? `${fireSum.place_label}活跃火点` : "NASA FIRMS 活跃火点"} · {fireSum.total_hotspots} 处
+              </span>
+              {fireSum.sensor && (
+                <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                  {fireSum.sensor}{fireSum.days ? ` · ${fireSum.days}天` : ""}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] text-muted-foreground">
+              <span>高置信度：{fireSum.high_confidence_count}</span>
+              <span>峰值 FRP：{fmt(fireSum.max_frp_mw)} MW</span>
+              {fireSum.latest_detection_utc && <span>最新：{fireSum.latest_detection_utc}</span>}
+            </div>
+          </div>
+        )}
+        <div className="rounded-lg border border-border bg-background/50 p-2.5 text-[12px]">
+          <div className="flex items-center gap-2">
+            <Layers3 className="size-3.5 text-primary" />
+            <span className="font-medium text-foreground">
+              受影响资产空间叠置 · {result.affected_count} 栋
+            </span>
+            <span className="ml-auto font-mono text-[10px] text-muted-foreground">{result.asset_source.toUpperCase()}</span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+            {result.buffer_radius_m && <span>缓冲半径 {result.buffer_radius_m}m</span>}
+            <span>核查 {result.total_assets_checked} 栋</span>
+            <span>重叠面积 {fmt(result.affected_area_m2)} m²</span>
+          </div>
+          {classes.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[10px] text-muted-foreground">
+              {classes.slice(0, 6).map(([k, v]) => (
+                <span key={k} className="rounded bg-card px-1.5 py-0.5">{k} {v}</span>
+              ))}
+            </div>
+          )}
+          {result.fallback_note && (
+            <p className="mt-1.5 text-[10px] text-muted-foreground/85">{result.fallback_note}</p>
+          )}
+          {result.geojson_url && (
+            <a href={absoluteUrl(result.geojson_url)} download className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-primary underline">
+              <Download className="size-3" />下载受影响要素 GeoJSON
+            </a>
+          )}
+          {reportButton}
+        </div>
+      </div>
+    );
+  }
+  if (result.type === "eo_foundation_segment") {
+    return (
+      <div className="mt-2 rounded-lg border border-border bg-background/50 p-2.5 text-[12px]">
+        <div className="flex items-center gap-2">
+          <Layers3 className="size-3.5 text-purple-400" />
+          <span className="font-medium text-foreground">{result.model_name} · {result.task}</span>
+          <span className="ml-auto font-mono text-[10px] text-muted-foreground">{result.imagery_id.slice(0, 8)}</span>
+        </div>
+        <div className="mt-1.5 text-[11px] text-muted-foreground">
+          检出占比 {fmt(result.positive_ratio * 100)}%（{result.positive_pixels} 像元）
+        </div>
+        {result.tif_url && (
+          <a href={absoluteUrl(result.tif_url)} download className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-primary underline">
+            <Download className="size-3" />下载解译掩膜 GeoTIFF
+          </a>
+        )}
+        {reportButton}
+      </div>
+    );
+  }
 
   if (result.type === "preview") {
     return <Row icon={<ImageIcon className="size-3.5 text-primary" />} title="原图预览图层已添加" id={result.imagery_id} />;
@@ -304,13 +438,13 @@ function SceneSearchRow({
   onPreview?: (scene: SceneCardInfo) => void;
   onImport?: (sceneKey: string) => Promise<string | null>;
 }) {
-  const [importing, setImporting] = useState<string | null>(null);
+  const [importing, setImporting] = useState<Record<string, boolean>>({});
   const [imported, setImported] = useState<Record<string, string>>({});
-  const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState<Record<string, boolean>>({});
   const [downloaded, setDownloaded] = useState<Record<string, string>>({});
 
   const runDownload = async (scene: SceneCardInfo) => {
-    setDownloading(scene.key);
+    setDownloading((prev) => ({ ...prev, [scene.key]: true }));
     try {
       const result = await downloadSceneTif(scene.key, scene.item_id);
       const sizeMb = (result.sizeBytes / 1024 / 1024).toFixed(1);
@@ -321,18 +455,26 @@ function SceneSearchRow({
         [scene.key]: `下载失败：${exc instanceof Error ? exc.message : "未知错误"}`,
       }));
     } finally {
-      setDownloading(null);
+      setDownloading((prev) => {
+        const next = { ...prev };
+        delete next[scene.key];
+        return next;
+      });
     }
   };
 
   const runImport = async (scene: SceneCardInfo) => {
     if (!onImport) return;
-    setImporting(scene.key);
+    setImporting((prev) => ({ ...prev, [scene.key]: true }));
     try {
       const imageryId = await onImport(scene.key);
       if (imageryId) setImported((prev) => ({ ...prev, [scene.key]: imageryId }));
     } finally {
-      setImporting(null);
+      setImporting((prev) => {
+        const next = { ...prev };
+        delete next[scene.key];
+        return next;
+      });
     }
   };
 
@@ -383,16 +525,16 @@ function SceneSearchRow({
                 </button>
                 <button
                   type="button"
-                  disabled={downloading === scene.key}
+                  disabled={Boolean(downloading[scene.key])}
                   onClick={() => runDownload(scene)}
                   className="flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10.5px] transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
                 >
-                  {downloading === scene.key ? (
+                  {downloading[scene.key] ? (
                     <Loader2 className="size-3 animate-spin" />
                   ) : (
                     <Download className="size-3" />
                   )}
-                  {downloading === scene.key ? "合成中" : "TIF"}
+                  {downloading[scene.key] ? "合成中" : "TIF"}
                 </button>
                 {done ? (
                   <span className="flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-1 text-[10.5px] text-primary">
@@ -401,11 +543,11 @@ function SceneSearchRow({
                 ) : (
                   <button
                     type="button"
-                    disabled={!onImport || importing === scene.key}
+                    disabled={!onImport || Boolean(importing[scene.key])}
                     onClick={() => runImport(scene)}
                     className="flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10.5px] transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
                   >
-                    {importing === scene.key ? (
+                    {importing[scene.key] ? (
                       <Loader2 className="size-3 animate-spin" />
                     ) : (
                       <PlusCircle className="size-3" />

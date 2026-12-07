@@ -102,6 +102,9 @@ async def choose_route(turn: TurnInput, config: ResolvedAIConfig) -> RouteResult
             usage=_usage(client),
         )
     except Exception as exc:
+        # 认证/权限错误（401/403）不应被静默吞掉再让主 Agent 重复撞墙重试，直接上抛让上层准确返回 AUTH_ERROR。
+        if getattr(exc, "status_code", None) in (401, 403) or type(exc).__name__ in {"AuthenticationError", "PermissionDeniedError"}:
+            raise
         # 第三方异常字符串可能带请求/响应正文，只记录异常类别。
         logger.warning(
             "AutoGen flow router failed; falling back to main agent: %s",

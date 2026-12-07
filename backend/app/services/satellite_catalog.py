@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 
-from app.core.paths import imagery_root
+from app.core.paths import satellite_catalog_root
 
 log = logging.getLogger(__name__)
 SEED = Path(__file__).resolve().parents[1] / "data" / "satellite_catalog"
@@ -217,7 +217,7 @@ _catalog: SatelliteCatalog | None = None
 def get_catalog() -> SatelliteCatalog:
     global _catalog
     if _catalog is None:
-        _catalog = SatelliteCatalog(imagery_root().parent / "satellite_catalog" / "catalog.zip")
+        _catalog = SatelliteCatalog(satellite_catalog_root(create=True) / "catalog.zip")
     return _catalog
 
 

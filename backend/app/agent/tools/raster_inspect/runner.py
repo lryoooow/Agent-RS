@@ -5,6 +5,7 @@ import logging
 
 from app.agent.tools.common import (
     IMAGERY_ID_PATTERN,
+    classify_rs_tool_failure,
     execution_metadata,
     imagery_not_found_result,
     invalid_imagery_id_result,
@@ -35,7 +36,8 @@ async def run_raster_inspect(args: RasterInspectArguments) -> ToolRunResult:
         result = await _client(settings).call_tool("raster_inspect", source_path=source_path)
     except (FileNotFoundError, asyncio.TimeoutError, MCPCallError) as exc:
         logger.warning("Raster inspect failed: %s", exc)
-        return _error_result("影像质检失败，请稍后重试或检查影像与服务状态。", "mcp_error")
+        code, classified_message = classify_rs_tool_failure(exc)
+        return _error_result(classified_message or "影像质检失败，请稍后重试或检查影像与服务状态。", code)
     except Exception as exc:
         logger.exception("Raster inspect unexpected error: %s", exc)
         return _error_result("影像质检失败，请稍后重试或检查影像与服务状态。", "unexpected_error")

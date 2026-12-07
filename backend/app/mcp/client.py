@@ -110,8 +110,10 @@ class StdioMCPClient(MCPPrimitives):
                     pass
             # G10：先按名杀容器（容器退出后其占用的 stdin/stdout/stderr 管道
             # 写端关闭，stderr 读取与本地进程回收才能正常收尾），再回收本地进程。
-            await self._kill_container()
-            await self._kill_process(proc)
+            try:
+                await self._kill_container()
+            finally:
+                await self._kill_process(proc)
             raise
         finally:
             drain.cancel()
@@ -214,7 +216,7 @@ class StdioMCPClient(MCPPrimitives):
         try:
             return json.loads(line.decode("utf-8"))
         except json.JSONDecodeError as exc:
-            raise MCPCallError(f"invalid JSON from server: {exc}: {line!r}")
+            raise MCPCallError(f"invalid JSON from server: {exc}: {line[:200]!r}")
 
     @staticmethod
     async def _close_stdin_and_wait(proc: asyncio.subprocess.Process) -> None:
@@ -401,7 +403,7 @@ class StdioMCPClient(MCPPrimitives):
         try:
             return json.loads(line)
         except json.JSONDecodeError as exc:
-            raise MCPCallError(f"invalid JSON from server: {exc}: {line!r}")
+            raise MCPCallError(f"invalid JSON from server: {exc}: {line[:200]!r}")
 
     @staticmethod
     def _close_stdin_and_wait_sync(proc: subprocess.Popen) -> None:

@@ -41,7 +41,7 @@ from app.core.settings import get_settings
 
 # 需要 GPU 的重工具。与工具注册表里的 Agent 所有权正交：
 # 领域是「归谁管」，这里是「跑起来多贵」。
-GPU_HEAVY_TOOLS: frozenset[str] = frozenset({"detect_objects", "segment_instances"})
+GPU_HEAVY_TOOLS: frozenset[str] = frozenset({"detect_objects", "segment_instances", "eo_foundation_segment"})
 
 # 联网检索工具名。按次计费，所以和 GPU 工具一样要按回合限次。
 WEB_SEARCH_TOOL = "web_search"
@@ -106,6 +106,10 @@ class TurnToolState:
     # arguments for the named tool so an LLM cannot silently expand a selected ROI.
     trusted_tool_arguments: dict[str, dict] = field(default_factory=dict)
     precondition_blocks: dict[str, str] = field(default_factory=dict)
+    # 同根基础设施故障熔断（例如 docker_unavailable -> 熔断本轮所有依赖 Docker MCP 的工具，杜绝盲目重试烧 token）
+    broken_capabilities: dict[str, str] = field(default_factory=dict)
+    # 同参失败去重：(tool_name, canonical_args_json) -> error_code
+    failed_calls: dict[tuple[str, str], str] = field(default_factory=dict)
     session_id: str = field(default_factory=lambda: uuid4().hex)
     progress_callback: ProgressCallback | None = None
 
@@ -147,6 +151,16 @@ class TurnToolState:
         self.invocations.append(invocation)
         if invocation.name in {"fetch_scene", "prepare_map_roi"} and not invocation.result.error:
             self.precondition_blocks.clear()
+        if invocation.result.error is None and not get_settings().database_enabled:
+            from app.auth import peek_current_user_id
+            from app.agent.report.builder import record_local_analysis_results
+            entry: dict = {}
+            for key in ("geospatial_result", "tool_result"):
+                payload = _as_plain_dict(getattr(invocation.result, key, None))
+                if isinstance(payload, dict) and payload:
+                    entry[key] = payload
+            if entry:
+                record_local_analysis_results(peek_current_user_id(), [entry])
 
     def latest_imported_imagery_id(self) -> str | None:
         for invocation in reversed(self.succeeded):
@@ -218,11 +232,41 @@ class TurnToolState:
         return entries
 
     def latest_geospatial_result(self) -> dict | None:
-        """最后一个成功产出的地图图层。前端一次只渲染一个主结果。"""
-        for invocation in reversed(self.succeeded):
+        """最后一个成功产出的地图图层。前端一次只渲染一个主结果。
+
+        若本轮先执行了 query_active_fires 又紧接着执行了 spatial_overlay_assets，
+        自动把火点汇总与全部火点坐标并入 spatial_overlay 结果，确保前端地图同时绘制火点与受影响建筑。
+        """
+        latest: dict | None = None
+        latest_idx = -1
+        for idx in range(len(self.succeeded) - 1, -1, -1):
+            invocation = self.succeeded[idx]
             if invocation.result.geospatial_result:
-                return _as_plain_dict(invocation.result.geospatial_result)
-        return None
+                latest = _as_plain_dict(invocation.result.geospatial_result)
+                latest_idx = idx
+                break
+        if isinstance(latest, dict) and latest.get("type") == "spatial_overlay":
+            for prev in reversed(self.succeeded[:latest_idx]):
+                prev_geo = _as_plain_dict(prev.result.geospatial_result)
+                if isinstance(prev_geo, dict) and prev_geo.get("type") == "active_fires":
+                    merged = dict(latest)
+                    all_hotspots = prev_geo.get("hotspots") or prev_geo.get("top_hotspots") or []
+                    if all_hotspots:
+                        merged["hotspots"] = all_hotspots
+                    merged["active_fires_summary"] = {
+                        "sensor": prev_geo.get("sensor"),
+                        "days": prev_geo.get("days"),
+                        "place_label": prev_geo.get("place_label"),
+                        "data_source": prev_geo.get("data_source"),
+                        "total_hotspots": prev_geo.get("total_hotspots", 0),
+                        "high_confidence_count": prev_geo.get("high_confidence_count", 0),
+                        "max_frp_mw": prev_geo.get("max_frp_mw", 0.0),
+                        "latest_detection_utc": prev_geo.get("latest_detection_utc", ""),
+                        "cluster_bbox": prev_geo.get("cluster_bbox"),
+                        "query_bbox": prev_geo.get("query_bbox"),
+                    }
+                    return merged
+        return latest
 
     def latest_tool_result(self) -> dict | None:
         for invocation in reversed(self.succeeded):

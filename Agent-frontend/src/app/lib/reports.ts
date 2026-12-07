@@ -31,7 +31,24 @@ function fmt(value: number | null | undefined): string {
 function entryFromGeospatial(turn: ChatTurn, r: GeospatialResult): ReportEntry | null {
   // 检索卡片不是分析结果（无 imagery_id），与 preview/report 一样不进报告项。
   if (r.type === "scene_search") return null;
-  const base = { id: `${turn.id}-geo`, turnId: turn.id, imageryId: r.imagery_id };
+  if (r.type === "active_fires") {
+    return {
+      id: `${turn.id}-geo`,
+      turnId: turn.id,
+      imageryId: r.sensor,
+      kind: "活跃火点监测",
+      title: `NASA FIRMS 火点 · ${r.total_hotspots} 处`,
+      stats: [
+        { label: "传感器", value: r.sensor },
+        { label: "时间窗", value: `近 ${r.days} 天` },
+        { label: "火点总数", value: String(r.total_hotspots) },
+        { label: "高置信度", value: String(r.high_confidence_count) },
+        { label: "峰值 FRP", value: `${fmt(r.max_frp_mw)} MW` },
+      ],
+      execution: r.execution,
+    };
+  }
+  const base = { id: `${turn.id}-geo`, turnId: turn.id, imageryId: r.imagery_id ?? "hotspot-overlay" };
   switch (r.type) {
     case "ocr":
       return {
@@ -132,6 +149,43 @@ function entryFromGeospatial(turn: ChatTurn, r: GeospatialResult): ReportEntry |
           { label: "掩膜像素", value: String(r.union_pixels) },
           ...(r.area_m2 != null ? [{ label: "估算面积（m²）", value: fmt(r.area_m2) }] : []),
           ...Object.entries(r.counts).map(([concept, count]) => ({ label: concept, value: String(count) })),
+        ],
+        execution: r.execution,
+      };
+    case "change_detection":
+      return {
+        ...base,
+        kind: `双期变化检测 · ${r.mode.toUpperCase()}`,
+        title: `${r.mode.toUpperCase()} 变化检测 · ${fmt(r.changed_area_ha)} 公顷`,
+        stats: [
+          { label: "对比影像", value: r.after_imagery_id.slice(0, 8) },
+          { label: "变化总面积", value: `${fmt(r.changed_area_ha)} 公顷` },
+          { label: "变化占比", value: `${fmt(r.changed_ratio * 100)}%` },
+          ...r.classes.map((c) => ({ label: c.label, value: `${fmt(c.area_ha)} 公顷` })),
+        ],
+        execution: r.execution,
+      };
+    case "spatial_overlay":
+      return {
+        ...base,
+        kind: "空间叠置资产评估",
+        title: `受影响建筑评估 · ${r.affected_count} 栋`,
+        stats: [
+          { label: "参考源", value: r.asset_source.toUpperCase() },
+          { label: "核查总数", value: `${r.total_assets_checked} 栋` },
+          { label: "受影响数", value: `${r.affected_count} 栋` },
+          { label: "受影响面积", value: `${fmt(r.affected_area_m2)} m²` },
+        ],
+        execution: r.execution,
+      };
+    case "eo_foundation_segment":
+      return {
+        ...base,
+        kind: `${r.model_name} 专向解译`,
+        title: `${r.model_name} · ${r.task}`,
+        stats: [
+          { label: "检出占比", value: `${fmt(r.positive_ratio * 100)}%` },
+          { label: "检出像元", value: String(r.positive_pixels) },
         ],
         execution: r.execution,
       };

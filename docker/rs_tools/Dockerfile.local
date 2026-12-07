@@ -1,7 +1,7 @@
 # 本地构建变体：Docker Hub 不可达（无代理）环境使用。
 # 复用本机已有的 geo 基底镜像（自带 Python 3.11 + pip），依赖走国内 pip 镜像。
 # 生产/服务器构建仍用 Dockerfile（python:3.11.9-slim，Docker Hub 直连）。
-# 用法：docker build -t rs-tools-mcp:0.1.0 -f Dockerfile.local .
+# 用法：docker build -t rs-tools-mcp:0.2.0 -f Dockerfile.local .
 FROM yaoxingkong-geo-cpu:m2.1.2
 
 # 基底镜像把 geo 项目源码挂进 PYTHONPATH（/app/backend/src），其 resources 等

@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { Settings2, Cpu, ChevronDown, Loader2, RefreshCw } from "lucide-react";
+import { Settings2, Cpu, ChevronDown, Loader2, RefreshCw, HardDrive, FolderOpen, Database, Check } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +32,15 @@ import { slideDown } from "../lib/motion";
 import type { useSettings } from "../hooks/useSettings";
 import type { useAuth } from "../hooks/useAuth";
 import type { ThinkingStrength } from "../types";
+import {
+  browseStoragePath,
+  fetchStorageInfo,
+  formatBytes,
+  pickNativeStorageFolder,
+  updateStoragePath,
+  type BrowseStorageResponse,
+  type StorageInfo,
+} from "../lib/storage-api";
 
 type Settings = ReturnType<typeof useSettings>;
 type Auth = ReturnType<typeof useAuth>;
@@ -48,6 +57,98 @@ export function TopBar({ settings, auth, navigation }: { settings: Settings; aut
   const [apiKey, setApiKey] = useState(settings.providerConfig?.api_key ?? "");
   const [thinking, setThinking] = useState<ThinkingStrength>(settings.thinkingStrength ?? "medium");
   const [tavilyApiKey, setTavilyApiKey] = useState(settings.tavilyApiKey ?? "");
+
+  // 本地存储路径（SQLite + 影像/文档/报告统一目录）
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
+  const [storagePathDraft, setStoragePathDraft] = useState("");
+  const [migrateData, setMigrateData] = useState(true);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageSaving, setStorageSaving] = useState(false);
+  const [storageNotice, setStorageNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseData, setBrowseData] = useState<BrowseStorageResponse | null>(null);
+
+  const loadStorage = async () => {
+    setStorageLoading(true);
+    setStorageNotice(null);
+    try {
+      const info = await fetchStorageInfo();
+      setStorageInfo(info);
+      setStoragePathDraft(info.storage_root);
+    } catch {
+      // Keep UI quiet if backend hasn't started yet
+    } finally {
+      setStorageLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      void loadStorage();
+    } else {
+      setBrowseOpen(false);
+      setStorageNotice(null);
+    }
+  }, [open]);
+
+  const openFolderPicker = async () => {
+    setStorageNotice(null);
+    try {
+      const picked = await pickNativeStorageFolder();
+      if (picked.supported) {
+        if (picked.path) setStoragePathDraft(picked.path);
+        return;
+      }
+    } catch {
+      // Fall back to in-app directory browser
+    }
+    try {
+      const data = await browseStoragePath(storagePathDraft || undefined);
+      setBrowseData(data);
+      setBrowseOpen(true);
+    } catch (err) {
+      setStorageNotice({ kind: "err", text: err instanceof Error ? err.message : "无法浏览本地目录" });
+    }
+  };
+
+  const navigateBrowse = async (nextPath: string) => {
+    try {
+      const data = await browseStoragePath(nextPath);
+      setBrowseData(data);
+      setStoragePathDraft(data.current_path);
+    } catch (err) {
+      setStorageNotice({ kind: "err", text: err instanceof Error ? err.message : "目录不可访问" });
+    }
+  };
+
+  const applyStoragePath = async () => {
+    const target = storagePathDraft.trim();
+    if (!target) {
+      setStorageNotice({ kind: "err", text: "请输入有效的本地存储路径" });
+      return;
+    }
+    setStorageSaving(true);
+    setStorageNotice(null);
+    try {
+      const res = await updateStoragePath(target, migrateData);
+      setStorageInfo(res);
+      setStoragePathDraft(res.storage_root);
+      setBrowseOpen(false);
+      setStorageNotice({
+        kind: "ok",
+        text: res.migrated
+          ? `已迁移 ${res.copied_files} 个文件并切换至新目录（SQLite 已热重载）`
+          : "存储路径已更新并立即生效",
+      });
+    } catch (err) {
+      setStorageNotice({
+        kind: "err",
+        text: err instanceof Error ? err.message : "更新存储路径失败",
+      });
+    } finally {
+      setStorageSaving(false);
+    }
+  };
 
   const displayModel = settings.model || settings.serverConfig?.default_model || "默认模型";
 
@@ -188,11 +289,11 @@ export function TopBar({ settings, auth, navigation }: { settings: Settings; aut
               <span className="hidden min-[1100px]:inline">配置</span>
             </Button>
           </DialogTrigger>
-        <DialogContent className="bg-card sm:max-w-md">
+        <DialogContent className="max-h-[88vh] overflow-y-auto bg-card sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle style={{ fontFamily: "var(--font-display)" }}>智能体配置</DialogTitle>
+            <DialogTitle style={{ fontFamily: "var(--font-display)" }}>平台与智能体配置</DialogTitle>
             <DialogDescription className="font-mono text-[11px]">
-              模型、系统提示词与运行选项
+              模型、本地 SQLite 存储路径与运行选项
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3 py-1">
@@ -231,8 +332,10 @@ export function TopBar({ settings, auth, navigation }: { settings: Settings; aut
                 </Field>
               </div>
             ) : (
-              <div className="rounded-lg border border-border bg-input-background px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
-                模型供应商和 API Key 由服务器统一管理，浏览器不能覆盖。
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                {settings.serverConfig?.api_key_configured
+                  ? "模型供应商与 API Key 已由服务端统一托管（当前实例关闭了浏览器覆盖）。"
+                  : "当前实例未配置服务端 API Key 且关闭了浏览器自定义覆盖；请在服务端 .env 设置 ALLOW_CLIENT_PROVIDER_CONFIG=true 或配置 AI_API_KEY。"}
               </div>
             )}
             <Field label="Tavily API Key（联网搜索）">
@@ -280,6 +383,138 @@ export function TopBar({ settings, auth, navigation }: { settings: Settings; aut
               <span className="text-[12px] text-foreground">知识库检索 (RAG)</span>
               <Switch checked={useRag} onCheckedChange={setUseRag} />
             </div>
+
+            {/* 本地 SQLite 数据库 & 自定义存储路径（默认自动启用，无数据库开关） */}
+            <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-input-background p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
+                  <HardDrive className="size-3.5 text-primary" />
+                  <span>本地数据与存储路径</span>
+                </div>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-400">
+                  <Database className="size-2.5" />
+                  SQLite 本地库已启用
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                所有对话历史、影像产物、知识库与报告均默认保存在您的本地电脑中；可自由更改至 D/E 盘等目录，避免占用 C 盘。
+              </p>
+
+              <div className="flex items-center gap-1.5">
+                <Input
+                  value={storagePathDraft}
+                  onChange={(e) => setStoragePathDraft(e.target.value)}
+                  placeholder="例如 D:\Agent-RS-Data"
+                  disabled={storageLoading || storageSaving}
+                  className="h-8 flex-1 bg-card font-mono text-[11.5px]"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void openFolderPicker()}
+                  disabled={storageLoading || storageSaving}
+                  className="h-8 shrink-0 gap-1 border-border bg-card px-2.5 text-[11.5px]"
+                >
+                  <FolderOpen className="size-3.5" />
+                  选择目录
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void applyStoragePath()}
+                  disabled={storageLoading || storageSaving || !storagePathDraft.trim()}
+                  className="h-8 shrink-0 bg-primary px-2.5 text-[11.5px] text-primary-foreground hover:bg-primary/90"
+                >
+                  {storageSaving ? <Loader2 className="size-3 animate-spin" /> : "应用"}
+                </Button>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={migrateData}
+                  onChange={(e) => setMigrateData(e.target.checked)}
+                  className="size-3.5 rounded border-border accent-primary"
+                />
+                <span>切换时自动迁移现有历史对话、遥感影像与知识库数据</span>
+              </label>
+
+              {storageInfo && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-card/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground">
+                  <span>已用 {formatBytes(storageInfo.total_bytes)}</span>
+                  <span>盘可用 {formatBytes(storageInfo.disk_free_bytes)}</span>
+                  <span>
+                    {storageInfo.counts.conversations} 对话 · {storageInfo.counts.imagery} 影像 · {storageInfo.counts.documents} 文档
+                  </span>
+                  {storageInfo.is_c_drive && (
+                    <span className="text-amber-400">当前位于 C 盘，建议切换至其他磁盘</span>
+                  )}
+                </div>
+              )}
+
+              {browseOpen && browseData && (
+                <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-2 text-[11px]">
+                  <div className="flex flex-wrap gap-1">
+                    {browseData.drives.map((d) => (
+                      <button
+                        key={d.path}
+                        type="button"
+                        onClick={() => void navigateBrowse(d.path)}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                          d.is_system_drive
+                            ? "border-amber-500/30 text-amber-300/80 hover:border-amber-400"
+                            : "border-border text-foreground hover:border-primary/50"
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
+                    <span className="truncate">{browseData.current_path}</span>
+                    {browseData.parent_path && (
+                      <button
+                        type="button"
+                        className="shrink-0 text-primary hover:underline"
+                        onClick={() => void navigateBrowse(browseData.parent_path!)}
+                      >
+                        上一级
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-28 overflow-y-auto rounded bg-background/50 p-1">
+                    {browseData.directories.length === 0 ? (
+                      <div className="px-2 py-1 text-[10px] text-muted-foreground">暂无子目录</div>
+                    ) : (
+                      browseData.directories.map((dir) => (
+                        <button
+                          key={dir.path}
+                          type="button"
+                          onClick={() => void navigateBrowse(dir.path)}
+                          className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] text-foreground hover:bg-primary/10"
+                        >
+                          <FolderOpen className="size-3 shrink-0 text-primary" />
+                          <span className="truncate">{dir.name}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {storageNotice && (
+                <div
+                  className={`flex items-center gap-1.5 text-[11px] ${
+                    storageNotice.kind === "ok" ? "text-emerald-400" : "text-destructive"
+                  }`}
+                >
+                  {storageNotice.kind === "ok" && <Check className="size-3.5 shrink-0" />}
+                  <span>{storageNotice.text}</span>
+                </div>
+              )}
+            </div>
+
             {settings.configError && (
               <p className="font-mono text-[11px] text-destructive">{settings.configError}</p>
             )}

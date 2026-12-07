@@ -377,9 +377,11 @@ async def stream_turn(
                     orchestration.stop.set()
             try:
                 if stream is not None:
-                    if events is not None:
-                        await events.aclose()
-                    await stream.aclose()
+                    try:
+                        if events is not None:
+                            await events.aclose()
+                    finally:
+                        await stream.aclose()
             finally:
                 await _close_quietly(orchestration.model_client)
 

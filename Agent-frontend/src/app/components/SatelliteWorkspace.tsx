@@ -100,7 +100,7 @@ export function SatelliteWorkspace({
   onModeChange: (mode: SatelliteWorkspaceMode) => void;
   roi: Roi | null;
   roiSelectionVersion?: number;
-  onSceneImport: (key: string) => Promise<string | null>;
+  onSceneImport: (key: string, bbox?: number[]) => Promise<string | null>;
   onActivateImagery: (imageryId: string) => Promise<void>;
   onOpenWorkspace: () => void;
   previewRequest?: ScenePreviewRequest | null;
@@ -133,6 +133,7 @@ export function SatelliteWorkspace({
 
   const [place, setPlace] = useState("");
   const [bbox, setBbox] = useState<number[] | null>(null);
+  const [resolvedSearchBbox, setResolvedSearchBbox] = useState<number[] | null>(null);
   const [bboxLabel, setBboxLabel] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -313,6 +314,7 @@ export function SatelliteWorkspace({
       const response = await searchImagery({ bbox: bbox ?? undefined, place: place.trim() || undefined, start_date: startDate || undefined, end_date: endDate || undefined, cloud_max: cloudUnlimited ? undefined : cloudMax, source, limit });
       setScenes(response.scenes);
       setNotes(response.notes);
+      setResolvedSearchBbox(response.resolved_bbox ?? bbox ?? null);
       setSearched(true);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "检索失败，请稍后重试。");
@@ -338,7 +340,8 @@ export function SatelliteWorkspace({
     setImporting(scene.key);
     setError(null);
     try {
-      const imageryId = await onSceneImport(scene.key);
+      const clipBbox = resolvedSearchBbox && resolvedSearchBbox.length === 4 ? resolvedSearchBbox : undefined;
+      const imageryId = await onSceneImport(scene.key, clipBbox);
       if (!imageryId) throw new Error("导入未完成，请查看平台提示。");
       setImported((previous) => ({ ...previous, [scene.key]: imageryId }));
     } catch (exc) {
@@ -365,7 +368,7 @@ export function SatelliteWorkspace({
   }, [loading, scenes.length, searched]);
 
   return (
-    <section aria-label="卫星影像" className={`${active ? "absolute" : "hidden"} inset-0 z-[35] flex min-h-0 flex-col bg-background min-[1100px]:right-[var(--conversation-space)]`}>
+    <section aria-label="卫星影像" className={`${active ? "absolute" : "hidden"} inset-0 z-[38] flex min-h-0 flex-col bg-background`}>
       <header className="flex h-[54px] shrink-0 items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/25 bg-primary/10"><Satellite className="size-4.5 text-primary" /></div>

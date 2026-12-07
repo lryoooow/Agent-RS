@@ -24,6 +24,7 @@ class InstanceSegmentArguments(BaseModel):
         default=None,
         description="可选归一化像素选区 [x0,y0,x1,y1]，每项范围 0–1。",
     )
+    reason: str = Field(default="用户请求实例分割", description="调用原因")
 
     @field_validator("concepts")
     @classmethod

@@ -375,6 +375,66 @@ class GeospatialMaskResult(BaseModel):
     legend: dict[str, Any] | None = None
 
 
+class GeospatialChangeDetectionResult(BaseModel):
+    type: Literal["change_detection"]
+    mode: str
+    imagery_id: str
+    after_imagery_id: str
+    result_url: str
+    tif_url: str | None = None
+    mask_filename: str | None = None
+    bounds: tuple[float, float, float, float] | None = None
+    changed_area_ha: float = 0.0
+    changed_ratio: float = 0.0
+    classes: list[dict[str, Any]] = Field(default_factory=list)
+    execution: ToolExecutionInfo | None = None
+
+
+class GeospatialSpatialOverlayResult(BaseModel):
+    type: Literal["spatial_overlay"]
+    imagery_id: str
+    mask_filename: str | None = None
+    asset_source: str = "osm"
+    geojson_url: str | None = None
+    bounds: tuple[float, float, float, float] | None = None
+    total_assets_checked: int = 0
+    affected_count: int = 0
+    affected_area_m2: float = 0.0
+    class_breakdown: dict[str, int] = Field(default_factory=dict)
+    top_affected: list[dict[str, Any]] = Field(default_factory=list)
+    execution: ToolExecutionInfo | None = None
+
+
+class GeospatialActiveFiresResult(BaseModel):
+    type: Literal["active_fires"]
+    sensor: str
+    days: int
+    query_bbox: list[float] | None = None
+    map_target: dict[str, Any] | None = None
+    total_hotspots: int = 0
+    high_confidence_count: int = 0
+    max_frp_mw: float = 0.0
+    mean_frp_mw: float = 0.0
+    latest_detection_utc: str = ""
+    cluster_bbox: list[float] | None = None
+    top_hotspots: list[dict[str, Any]] = Field(default_factory=list)
+    execution: ToolExecutionInfo | None = None
+
+
+class GeospatialEOFoundationResult(BaseModel):
+    type: Literal["eo_foundation_segment"]
+    task: str
+    model_name: str = "Prithvi-EO-2.0"
+    imagery_id: str
+    result_url: str
+    tif_url: str | None = None
+    mask_filename: str | None = None
+    bounds: tuple[float, float, float, float] | None = None
+    positive_ratio: float = 0.0
+    positive_pixels: int = 0
+    execution: ToolExecutionInfo | None = None
+
+
 GeospatialResult = (
     GeospatialPreviewResult
     | GeospatialNDVIResult
@@ -388,6 +448,10 @@ GeospatialResult = (
     | GeospatialSceneSearchResult
     | GeospatialOCRResult
     | GeospatialClipReprojectResult
+    | GeospatialChangeDetectionResult
+    | GeospatialSpatialOverlayResult
+    | GeospatialActiveFiresResult
+    | GeospatialEOFoundationResult
 )
 ToolResult = RasterInspectResult
 
@@ -400,6 +464,7 @@ class TaskFailure(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    map_target: dict | None = None
     content: str
     model: str
     provider: str

@@ -5,13 +5,13 @@
 在项目根目录构建镜像，后端运行账号需要能访问 Docker。
 
 ```bash
-docker build -t rs-tools-mcp:0.1.0 docker/rs_tools
+docker build -t rs-tools-mcp:0.2.0 docker/rs_tools
 ```
 
 后端配置使用 `RS_TOOLS_MCP_USE_DOCKER=true`、`RS_TOOLS_TRANSPORT=stdio_docker`。平台为每次调用启动命名容器，经标准输入输出进行 MCP 握手和 `tools/call`，收到成功结果后发布产物。超时或取消会回收本次容器。需要检查镜像中实际注册的工具时，可在项目根目录运行以下 Bash 命令。
 
 ```bash
-docker run --rm -i --network none rs-tools-mcp:0.1.0 <<'MCP'
+docker run --rm -i --network none rs-tools-mcp:0.2.0 <<'MCP'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"operator-check","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
@@ -38,9 +38,7 @@ docker compose -f docker/operator_mcp/compose.yaml up -d --build raster
 
 检测与 OCR 基于各自的算子镜像加载同一 FastMCP 服务入口，分别配置 `RS_DETECT_HTTP_URL`、`RS_DOC_HTTP_URL`。只启用栅格热池时，未配置常驻端点的检测与 OCR 仍按次启动各自的 Docker 容器。已选用常驻端点的工具遇到超时会向调用方返回失败，避免重复执行。检测仍需要匹配宿主机的加速栈与模型，OCR 需要镜像内的模型缓存。具体的设备和数据准备见[检测部署指南](detection-deployment.md)和[分割部署指南](segmentation-deployment.md)。
 
-SAM3 使用独立的 Docker MCP 网关转发到部署者自有的私有推理服务。公开的网关构建只需要网关代码，部署者从 Meta 官方渠道取得权重，推理服务使用 NVIDIA CUDA 和 PyTorch。配置与回退见 [SAM3 网关使用说明](segmentation-deployment.md#docker-mcp-网关)。
-
-已有数据库升级时，按项目迁移顺序应用 [0017_mcp_servers.sql](../backend/sql/migrations/0017_mcp_servers.sql)，再启用外部服务管理。
+SAM3 使用独立的 Docker MCP 网关转发到部署者自有的私有推理服务。公开的网关构建只需要网关代码，权重、模型及厂商镜像由部署者按自身授权提供。配置与回退见 [SAM3 网关使用说明](segmentation-deployment.md#公开仓库与私有推理服务)。
 
 ## 通过管理 API 接入外部 MCP 服务
 
@@ -79,3 +77,4 @@ SAM3 使用独立的 Docker MCP 网关转发到部署者自有的私有推理服
 默认编排引擎为 AutoGen。要启用 LangGraph，在根目录执行 `uv sync --project backend --extra langgraph`，然后设置 `AGENT_ENGINE_BACKEND=langgraph`。两种引擎共用平台的已启用工具、用户身份、图谱和对话事件格式。需要在运行期间切换时，可在后端启动前设置 `AGENT_ENGINE_BACKEND_FILE` 为受控文件的绝对路径。将内容为 `langgraph` 或 `autogen` 的临时文件在同一目录原子替换为该文件，新回合采用新的值，在途回合沿用原引擎。多实例应共享选择文件或同步替换。普通环境变量变更在重新载入进程配置后生效。
 
 Streamable HTTP 客户端按服务端实际能力协商。新版使用逐请求协议，旧版服务使用初始化握手并可返回 `Mcp-Session-Id`。协议和框架的分工可参阅 [MCP 版本变更](https://modelcontextprotocol.io/specification/2026-07-28/changelog)、[会话式传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)与 [FastMCP 文档](https://gofastmcp.com/docs/getting-started/welcome)。
+

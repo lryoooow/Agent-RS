@@ -15,9 +15,33 @@ from .storage import read_overlay, OntologyStorageUnavailable
 
 logger = logging.getLogger(__name__)
 _current: ContextVar[OntologySession | None] = ContextVar("ontology_session", default=None)
-RESULT_TYPES = {"raster_inspect": "raster_profile", "instance_segmentation": "land_cover_result",
-    "detection": "object_detection_result", "clip_reproject": "derived_raster"}
-REPORTABLE = {"raster_inspect", "instance_segmentation", "segmentation", "detection", "ndvi", "spectral_index", "water_mask", "cloud_mask", "composite", "ocr", "clip_reproject"}
+RESULT_TYPES = {
+    "raster_inspect": "raster_profile",
+    "instance_segmentation": "land_cover_result",
+    "detection": "object_detection_result",
+    "clip_reproject": "derived_raster",
+    "change_detection": "change_result",
+    "spatial_overlay": "affected_asset_overlay",
+    "eo_foundation_segment": "eo_foundation_result",
+    "active_fires": "active_fire_hotspots",
+}
+REPORTABLE = {
+    "raster_inspect",
+    "instance_segmentation",
+    "segmentation",
+    "detection",
+    "ndvi",
+    "spectral_index",
+    "water_mask",
+    "cloud_mask",
+    "composite",
+    "ocr",
+    "clip_reproject",
+    "change_detection",
+    "spatial_overlay",
+    "eo_foundation_segment",
+    "active_fires",
+}
 
 
 def image_fact(identifier: str, metadata: dict) -> dict:
@@ -72,6 +96,10 @@ class OntologySession:
                 self.request["active_imagery_id"] = identifier
             elif kind == "report" and payload.get("download_url"):
                 self.add({**payload, "id": payload["download_url"], "entity_type": "report"})
+            elif kind == "active_fires":
+                self.add({**payload, "id": f"active_fires:{len(self.entities)}", "entity_type": "active_fire_hotspots", "reportable": True})
+            elif kind == "spatial_overlay" and not identifier:
+                self.add({**payload, "id": f"spatial_overlay:{len(self.entities)}", "entity_type": "affected_asset_overlay", "reportable": True})
             elif kind in REPORTABLE and identifier:
                 self.add({**payload, "id": f"{identifier}:{kind}", "entity_type": RESULT_TYPES.get(kind, "analysis_result"), "reportable": True})
                 if kind == "raster_inspect":

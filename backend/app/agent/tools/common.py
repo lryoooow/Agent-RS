@@ -109,6 +109,17 @@ def classify_rs_tool_failure(exc: Exception) -> tuple[str, str]:
     （保留原日志侧详情）。
     """
     text = str(exc)
+    if (
+        isinstance(exc, FileNotFoundError)
+        or "dockerDesktopLinuxEngine" in text
+        or "Cannot connect to the Docker daemon" in text
+        or "failed to connect to the docker API" in text
+        or "docker: not found" in text
+    ):
+        return (
+            "docker_unavailable",
+            "本地 Docker 引擎未运行，当前依赖容器的遥感算子无法执行；请启动 Docker 或将后端 RS_TOOLS_TRANSPORT 设为 local_stdio，本轮无需重复调用同类工具。",
+        )
     if "artifact_publication_failed" in text:
         return "artifact_publication_failed", "分析计算已结束，但产物保存失败；尚未生成可用下载入口，请检查存储状态。"
     if "invalid_calibration" in text:

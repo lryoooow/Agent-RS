@@ -11,10 +11,12 @@ from app.api.routes.knowledge import router as knowledge_router
 from app.api.routes.health import router as health_router
 from app.api.routes.imagery import router as imagery_router
 from app.api.routes.memories import router as memories_router
+from app.api.routes.nearby_buildings import router as nearby_buildings_router
 from app.api.routes.report import router as report_router
 from app.api.routes.scenes import router as scenes_router
 from app.api.routes.satellites import router as satellites_router
 from app.api.routes.ontology import router as ontology_router
+from app.api.routes.storage import router as storage_router
 
 router = APIRouter()
 
@@ -35,7 +37,9 @@ router.include_router(memories_router, dependencies=_auth_dep)
 router.include_router(imagery_router, dependencies=_auth_dep)
 router.include_router(report_router, dependencies=_auth_dep)
 router.include_router(scenes_router, dependencies=_auth_dep)
+router.include_router(nearby_buildings_router, dependencies=_auth_dep)
 
 router.include_router(satellites_router, dependencies=_auth_dep)
 router.include_router(ontology_router, dependencies=_auth_dep)
+router.include_router(storage_router, dependencies=_auth_dep)
 router.include_router(mcp_admin_router)

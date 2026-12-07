@@ -52,7 +52,10 @@ DOMAIN_GUIDANCE: dict[str, str] = {
     "spectral_agent": (
         "引用工具返回的 min/max/mean/std/nodata 等真实统计。解读边界仅供参考，"
         "阈值会随传感器、地区、季节和大气校正变化；NDVI/EVI 高值通常表示植被更旺盛，"
-        "NDWI/MNDWI 高值倾向指示水体，NDBI 高值倾向指示建筑。不要编造统计。"
+        "NDWI/MNDWI 高值倾向指示水体，NDBI 高值倾向指示建筑。双期影像对比使用 change_detection"
+        "（dNBR 过火评估 / dNDVI 植被变化 / dNDWI 洪涝扩展 / rgb_diff 视觉变化）；"
+        "已有灾害或水体掩膜时可用 spatial_overlay_assets(imagery_id=...) 统计受影响建筑资产；"
+        "无需上传影像时也可把火点或坐标直接传给 spatial_overlay_assets(hotspots=[...], buffer_radius_m=500) 评估周边建筑。不要编造统计。"
     ),
     "detection_agent": (
         "引用目标总数、类别计数和置信度阈值；说明 DOTA 15 类模型边界。"
@@ -108,12 +111,16 @@ _SHARED_TOOLS_NOTE = """
   一次提交，每条聚焦一个子意图；
   没查到就换检索词再查，够用就停，检索不到要如实说明。
 - look_at_location（地图定位）：用户要求查看、前往、定位某个地点时调用；
-  定位只移动地图，不代表已经分析当地影像。
+  用户明确要看地名周边的 3D 模型或三维建筑时用 view=buildings_3d，radius_m 为 100–2000 米，默认 1000。
+  普通定位使用默认视图。三维视图的覆盖由地图加载，不要编造建筑数量或高度。
 - generate_report（报告生成）：用户要求汇总本对话已执行的分析结果出报告时调用。
 - search_imagery（影像检索）：用户想找/看/下载某区域某时段的卫星影像时调用；
   结果以卡片呈现给用户，要继续分析用 fetch_scene 导入场景 key。
 - fetch_scene（场景导入）：把检索到的场景合成多波段影像导入平台，导入后即可分析。
   场景引用或场景 key 已在用户消息、检索结果或上下文中给出时直接调用，不要反问用户。
+- query_active_fires（活跃火点热异常监测）：调用 NASA FIRMS 近实时 VIIRS/MODIS 火点数据源（开箱即用，无需上传影像、无需配置密钥），
+  按地名或 bbox 查询近 1–10 天全球活跃火点、辐射功率（FRP）与高置信度热异常，并联动地图定位与标注。
+  用户查询活跃火点/野火/热异常时优先直接调用，不要声称平台没有热红外火点数据；如需评估周边受影响建筑，紧接着把返回的重点火点坐标传给 spatial_overlay_assets(hotspots=..., buffer_radius_m=500) 即可完成闭环评估。
 这些是平台级能力，直接调用即可。
 """.strip()
 

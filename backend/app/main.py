@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 import logging
+import re
 import time
 import uuid
 from urllib.parse import urlsplit, unquote
@@ -64,11 +65,13 @@ async def lifespan(_: FastAPI):
 def _verify_auth_configuration(settings) -> None:
     if getattr(settings, "deployment_environment", "development") == "production":
         if not settings.auth_required:
-            raise RuntimeError("Production requires authentication and PostgreSQL persistence.")
-        password=unquote(urlsplit(settings.database_url).password or "")
-        weak={"", "agent_rs_local", "postgres", "password", "changeme"}
-        if password.lower() in weak:
-            raise RuntimeError("Production database credentials must not use an example password.")
+            raise RuntimeError("Production requires authentication and local persistence.")
+        if settings.database_url:
+            password = unquote(urlsplit(settings.database_url).password or "")
+            weak = {"", "agent_rs_local", "postgres", "password", "changeme"}
+            if password.lower() in weak:
+                raise RuntimeError("Production database credentials must not use an example password.")
+        weak = {"", "agent_rs_local", "postgres", "password", "changeme"}
         if settings.storage_backend == "minio" and settings.minio_secret_key.lower() in weak:
             raise RuntimeError("Production object storage credentials must not use an example password.")
     if settings.auth_enabled and not is_secure_auth_secret(settings.auth_secret_key):
@@ -92,17 +95,17 @@ def _csp_connect_sources(settings) -> str:
 def _warn_missing_ai_credentials(settings) -> None:
     """启动时提示凭据缺口，而不是等到第一次聊天请求才 500。
 
-    AI_API_KEY 为空且不允许前端覆盖时，任何 /api/chat 都会以 ConfigError 失败；
+    AI_API_KEY 为空且不允许前端覆盖时，需要语言模型的对话会以 ConfigError 失败；
     允许前端覆盖时降级为提示（用户可以在设置页填 key）。
     """
     if settings.ai_api_key:
         return
     if settings.allow_client_provider_config:
-        logger.warning("AI_API_KEY 未配置；请在浏览器设置页填写，否则聊天请求会失败")
+        logger.warning("AI_API_KEY 未配置；需要语言模型的对话请先在浏览器设置页填写密钥")
     else:
         logger.warning(
             "AI_API_KEY 未配置且 ALLOW_CLIENT_PROVIDER_CONFIG=false——"
-            "所有聊天请求都将失败，请配置 AI_API_KEY 后重启"
+            "需要语言模型的对话不可用；本地选区分割可独立运行"
         )
 
 
@@ -163,7 +166,8 @@ def create_app() -> FastAPI:
         # P3 可观测性：请求 ID（透传或生成）+ 完成日志（method/path/status/
         # duration/user）。工具审计日志（tool.invoke）自此可与 HTTP 流量按
         # request_id 关联；替代 uvicorn 噪声 access log 的关键信息。
-        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:16]
+        raw_request_id = (request.headers.get("x-request-id") or "").strip()
+        request_id = raw_request_id if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", raw_request_id) else uuid.uuid4().hex[:16]
         started = time.perf_counter()
         # Read the old cookie name during the Agent-RS rename migration.
         session_token = request.cookies.get(settings.auth_session_cookie_name) or request.cookies.get("chatbot_session")

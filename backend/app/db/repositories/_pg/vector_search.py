@@ -35,7 +35,7 @@ async def search_vector_only(
               SELECT 1 FROM public.documents d
               WHERE d.id = c.document_id AND d.created_by_user_id = $2
           )
-        ORDER BY c.embedding <=> $1::vector, c.id
+        ORDER BY c.embedding <=> $1::vector
         LIMIT $3
         """
     sql_exact = """
@@ -58,7 +58,9 @@ async def search_vector_only(
         params=(encode_vector(embedding), user_id, limit),
         limit=limit,
     )
-    return [_normalize_row(row) for row in rows]
+    normalized = [_normalize_row(row) for row in rows]
+    normalized.sort(key=lambda r: (-(float(r.get("vector_score") or 0.0)), str(r.get("id") or "")))
+    return normalized
 
 
 async def search_tsv_only(

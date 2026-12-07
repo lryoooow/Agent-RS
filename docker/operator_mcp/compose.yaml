@@ -13,7 +13,8 @@ x-operator: &operator
     - ALL
   read_only: true
   tmpfs:
-    - /tmp
+    - /tmp:size=256m,noexec,nosuid
+  pids_limit: 128
   cpus: 2
   healthcheck:
     test: ["CMD", "/opt/operator-mcp/bin/python", "-c", "import socket; socket.create_connection(('127.0.0.1',8000),2).close()"]
@@ -27,7 +28,7 @@ services:
     build:
       context: .
       args:
-        OPERATOR_IMAGE: ${RS_TOOLS_MCP_IMAGE:-rs-tools-mcp:0.1.0}
+        OPERATOR_IMAGE: ${RS_TOOLS_MCP_IMAGE:-rs-tools-mcp:0.2.0}
     image: agent-rs-mcp-raster-http:local
     ports:
       - "127.0.0.1:${RS_TOOLS_HTTP_PORT:-18130}:8000"

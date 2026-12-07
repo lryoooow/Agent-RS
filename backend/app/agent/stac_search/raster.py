@@ -38,6 +38,10 @@ def _gdal_env() -> dict[str, str]:
         "GDAL_HTTP_TIMEOUT": str(max(1, int(settings.stac_timeout_seconds))),
         # 只放行 tif 后缀，避免 vsicurl 误抓目录页。
         "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
+        # 避免对远端 COG 发起多余的目录枚举/sidecar 探测，合并连续 Range 请求，显著提速。
+        "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+        "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
+        "GDAL_HTTP_MULTIRANGE": "YES",
     }
     if settings.stac_http_proxy:
         env["GDAL_HTTP_PROXY"] = settings.stac_http_proxy
@@ -147,18 +151,30 @@ def render_scene_preview(record: SceneRecord, out_path: Path, *, cancellation_ev
         )
         return src.read(1, out_shape=shape).astype(np.float32)
 
-    with rasterio.Env(**_gdal_env()):
-        for role in roles:
-            href = _band_href(record, role)
-            try:
-                channels.append(_read_raster(href, read_preview,
-                    context=f"{record.key}:{role}", cancellation_event=cancellation_event))
-            except SceneRasterError:
-                raise
-            except Exception as exc:
-                raise SceneRasterError(
-                    f"读取 {record.display_name} 的 {role} 波段失败：{type(exc).__name__}"
-                ) from exc
+    def read_one_preview(role: str) -> np.ndarray:
+        href = _band_href(record, role)
+        try:
+            with rasterio.Env(**_gdal_env()):
+                return _read_raster(
+                    href,
+                    read_preview,
+                    context=f"{record.key}:{role}",
+                    cancellation_event=cancellation_event,
+                )
+        except SceneRasterError:
+            raise
+        except Exception as exc:
+            raise SceneRasterError(
+                f"读取 {record.display_name} 的 {role} 波段失败：{type(exc).__name__}"
+            ) from exc
+
+    if len(roles) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=len(roles)) as pool:
+            futures = [pool.submit(read_one_preview, role) for role in roles]
+            channels = [f.result() for f in futures]
+    else:
+        channels = [read_one_preview(roles[0])]
 
     rgb = np.dstack([_stretch_to_byte(channel) for channel in channels])
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -284,14 +300,26 @@ def compose_scene_tif(
                                nodata=float("nan"), dtype="float32", resampling=Resampling.bilinear) as aligned:
                     return aligned.read(1)
 
-            bands: list[np.ndarray] = []
-            for role in roles:
+            def read_one_role(role: str) -> np.ndarray:
                 if cancellation_event is not None and cancellation_event.is_set():
                     raise SceneRasterError("场景合成已取消。")
                 href = base_href if role == "red" else _band_href(record, role)
-                data = _read_raster(href, read_aligned, context=f"{record.key}:{role}",
-                                    cancellation_event=cancellation_event)
-                bands.append(_apply_reflectance(record, data, role))
+                with rasterio.Env(**_gdal_env()):
+                    data = _read_raster(
+                        href,
+                        read_aligned,
+                        context=f"{record.key}:{role}",
+                        cancellation_event=cancellation_event,
+                    )
+                return _apply_reflectance(record, data, role)
+
+            if len(roles) > 1:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=min(6, len(roles))) as pool:
+                    futures = [pool.submit(read_one_role, role) for role in roles]
+                    bands = [f.result() for f in futures]
+            else:
+                bands = [read_one_role(roles[0])]
         except SceneRasterError:
             raise
         except Exception as exc:

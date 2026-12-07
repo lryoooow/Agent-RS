@@ -19,6 +19,7 @@ export interface SceneCard {
 export interface SceneSearchResponse {
   scenes: SceneCard[];
   notes: string[];
+  resolved_bbox?: number[];
 }
 
 export interface SceneSearchParams {
@@ -48,11 +49,13 @@ export interface SceneImportResponse {
   band_roles: Record<string, number>;
 }
 
-export async function importScene(sceneKey: string): Promise<SceneImportResponse> {
-  // 远程合成五波段 GeoTIFF 是重活，3 分钟。
+export async function importScene(sceneKey: string, bbox?: number[]): Promise<SceneImportResponse> {
+  // 远程合成多波段 GeoTIFF 是重活，放宽到 5 分钟防止网络波动提前中断。
+  // 传入检索范围 bbox 时按目标区域裁剪合成，既保留原生 10m 清晰度又可将耗时从分钟级降至十余秒。
   const response = await apiFetch(`/scenes/${sceneKey}/import`, {
     method: "POST",
-    timeoutMs: 180_000,
+    ...(bbox && bbox.length === 4 ? { json: { bbox } } : {}),
+    timeoutMs: 300_000,
   });
   return (await response.json()) as SceneImportResponse;
 }
@@ -95,7 +98,7 @@ export async function downloadSceneTif(
   options?: { signal?: AbortSignal },
 ): Promise<{ filename: string; sizeBytes: number }> {
   const response = await apiFetch(`/scenes/${sceneKey}/download`, {
-    timeoutMs: 180_000,
+    timeoutMs: 300_000,
     signal: options?.signal,
     retryOnNetworkError: false,
   });

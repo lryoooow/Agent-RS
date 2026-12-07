@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     ai_context_max_user_extra_chars: int = 2000
     ai_context_max_summary_chars: int = 3000
     ai_context_max_memory_chars: int = 3000
-    ai_context_max_rag_chars: int = 6000
+    ai_context_max_rag_chars: int = 10000
     ai_context_max_tool_chars: int = 6000
     # 注：与其它 ai_context_max_*_chars 同样语义上是"估算 token 预算"而非字符数
     # （见 budget.py 模块说明）。本对话已产出分析结果的回注块预算。
@@ -103,9 +103,8 @@ class Settings(BaseSettings):
     ai_system_prompt_language: str = "zh-CN"
     ai_assistant_name: str = "Agent-RS Assistant"
 
-    # 默认 True：本地 clone 场景下 env 未填 AI_API_KEY 时，降级用前端配置页填的值
-    # （resolve_ai_config 的 client_xxx or settings.xxx 链保证 env 已填时前端留空仍走 env）。
-    # 公网多用户部署应设 false，锁定服务端密钥、禁止客户端覆盖。
+    # 默认 False：锁定服务端密钥、禁止客户端请求覆盖 provider/base_url/api_key。
+    # 仅在本地单机调试且 env 未填 AI_API_KEY 时按需改为 true。
     allow_client_provider_config: bool = False
     # provider_config.base_url 主机白名单（逗号分隔）。命中者跳过 DNS/内网校验，
     # 用于可信内部端点与测试。留空 = 仅放行通过校验的公网 https / 回环地址。
@@ -149,6 +148,14 @@ class Settings(BaseSettings):
     stac_timeout_seconds: float = 20.0
     # Nominatim 地理编码超时（地名→坐标，逆地理 O-D 同步解析也用它）。
     geocode_timeout_seconds: float = 5.0
+    overpass_url: str = "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+    overpass_fallback_urls: str = ""
+    osm_map_api_url: str = ""
+    overture_release: str = "2026-11-18.0"
+    overture_parquet_uri: str = ""
+    overture_fallback_enabled: bool = False
+    nasa_firms_map_key: str = ""
+    nasa_firms_base_url: str = "https://firms.modaps.eosdis.nasa.gov"
     # GDAL 读取远程 COG 的出网代理（如 http://127.0.0.1:7890）。留空走系统默认；
     # STAC 搜索走 HTTP(S)_PROXY 环境变量。本机 TUN 模式代理下两者都可留空。
     stac_http_proxy: str = ""
@@ -156,7 +163,7 @@ class Settings(BaseSettings):
     # ---- AutoGen 唯一编排引擎 ----
     # 标准作业先由结构化路由 Agent 判断是否走 GraphFlow；其余请求由主 Agent 直跑。
     agent_router_model: str = ""
-    agent_router_max_tokens: int = 256
+    agent_router_max_tokens: int = 1024
     # 路由快车道：用户没有影像时跳过路由 LLM 调用直达主 Agent（三条标准流程
     # 都需要影像，无影像绝无命中可能）。省掉闲聊/概念提问的路由延迟与费用。
     agent_router_fast_path: bool = True
@@ -193,8 +200,10 @@ class Settings(BaseSettings):
     auth_rate_limit_max_entries: int = Field(default=10000, ge=128, le=1000000)
     auth_max_active_sessions_per_user: int = Field(default=10, ge=1, le=1000)
 
-    database_enabled: bool = False
+    database_enabled: bool = True
     database_url: str = ""
+    sqlite_db_path: str = ""
+    storage_root: str = ""
     database_pool_min_size: int = 1
     database_pool_max_size: int = 5
     # RAG 检索引擎：仅预留开关，当前只有 builtin（现有 hybrid+RRF+rerank+MMR）。
@@ -205,7 +214,7 @@ class Settings(BaseSettings):
     mcp_static_servers_file: str = ""
     mcp_external_default_timeout: float = Field(default=30, gt=0, le=600)
     mcp_external_max_calls_per_turn: int = Field(default=3, ge=0, le=100)
-    rs_tools_transport: Literal["stdio_docker", "streamable_http"] = "stdio_docker"
+    rs_tools_transport: Literal["stdio_docker", "streamable_http", "local_stdio"] = "stdio_docker"
     rs_tools_transport_file: str = ""
     rs_tools_http_url: str = ""
     rs_detect_http_url: str = ""
@@ -237,9 +246,9 @@ class Settings(BaseSettings):
     rerank_api_key: str = ""
     rerank_model: str = "gte-rerank-v2"
     rerank_top_n: int = 5
-    rag_candidate_limit: int = 20
+    rag_candidate_limit: int = 30
     sam3_max_resolution_m: float = Field(default=5.0, gt=0)
-    rag_min_similarity: float = Field(default=0.55, ge=0.0, le=1.0)
+    rag_min_similarity: float = Field(default=0.40, ge=0.0, le=1.0)
     rag_rrf_k: int = 60
     rag_mmr_enabled: bool = True
     rag_mmr_lambda: float = 0.7
@@ -248,6 +257,10 @@ class Settings(BaseSettings):
     # retrieve_rag_context；/documents/search 直接展示命中块、不扩展（保精确粒度）。
     rag_context_expansion_enabled: bool = True
     rag_context_expansion_radius: int = 1
+    # 原生多跳迭代检索开关（默认关闭以免增加简单单跳延迟，多跳问答/评测按需开启）。
+    rag_multihop_enabled: bool = False
+    rag_multihop_max_hops: int = Field(default=3, ge=1, le=5)
+    rag_multihop_max_context_chars: int = Field(default=12000, ge=1000, le=50000)
 
     memory_judge_enabled: bool = True
     memory_judge_model: str = ""
@@ -259,7 +272,7 @@ class Settings(BaseSettings):
     document_max_pdf_pages: int = 200
     document_max_chunks: int = 240
     chunk_size: int = 800
-    chunk_overlap: int = 100
+    chunk_overlap: int = 150
     chunk_min_size: int = 200
     document_ocr_max_pages: int = 20
     document_ocr_timeout_seconds: int = 120
@@ -321,7 +334,7 @@ class Settings(BaseSettings):
     # 不重领，避免必失败 job 在一个 poll cycle 内连跑 max_attempts 次 docker（P2-9）。
     tool_jobs_requeue_backoff_seconds: float = 10.0
     rs_tools_docker_timeout_seconds: int = 120
-    rs_tools_mcp_image: str = "rs-tools-mcp:0.1.0"
+    rs_tools_mcp_image: str = "rs-tools-mcp:0.2.0"
     rs_tools_mcp_use_docker: bool = True
     # 预留开关，当前未接线：docker 关闭时各工具直接报 mcp_disabled，不做本地降级计算。
     # 保留此项仅为 .env 兼容；如需本地回退须另行实现并在此处接线。
@@ -346,6 +359,9 @@ class Settings(BaseSettings):
     sam3_gateway_network: str = "host"
     sam3_service_url: str = "http://127.0.0.1:18082"
     sam3_inference_timeout_seconds: float = 900.0
+    prithvi_enabled: bool = False
+    prithvi_service_url: str = "http://127.0.0.1:18083"
+    prithvi_inference_timeout_seconds: float = 300.0
     rs_doc_docker_timeout_seconds: int = 180
     rs_doc_mcp_image: str = "rs-doc-mcp:0.1.0"
     rs_doc_mcp_use_docker: bool = True
@@ -389,11 +405,7 @@ class Settings(BaseSettings):
 
     @property
     def storage_active(self) -> bool:
-        """持久化能力是否可用：本项目仅 PostgreSQL，等价于 DATABASE_ENABLED。
-
-        保留此 property（而非各处直接判 database_enabled），让调用点语义清晰、
-        未来若再加后端时只改这一处。
-        """
+        """持久化能力是否可用：本地 SQLite 默认常开，零外部数据库依赖。"""
         return self.database_enabled
 
     @property

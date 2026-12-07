@@ -144,8 +144,8 @@ async def sync_document(document_id: str, user_id: str) -> None:
     if pool is None:
         raise RuntimeError("Database unavailable")
     async with pool.acquire() as conn:
-        document = await conn.fetchrow("SELECT id::text,title,content,source_url FROM public.documents WHERE id=$1::uuid AND created_by_user_id=$2", document_id, user_id)
-        chunks = await conn.fetch("SELECT c.id::text,c.chunk_index,c.content,c.metadata,c.embedding::text FROM public.document_chunks c JOIN public.documents d ON d.id=c.document_id WHERE d.id=$1::uuid AND d.created_by_user_id=$2 ORDER BY chunk_index", document_id, user_id)
+        document = await conn.fetchrow("SELECT id, title, content, source_url FROM documents WHERE id=? AND created_by_user_id=?", document_id, user_id)
+        chunks = await conn.fetch("SELECT c.id, c.chunk_index, c.content, c.metadata, c.embedding FROM document_chunks c JOIN documents d ON d.id=c.document_id WHERE d.id=? AND d.created_by_user_id=? ORDER BY c.chunk_index", document_id, user_id)
     graph = await graph_for(user_id)
     await ensure_catalog(graph)
     existing = await graph.get_knowledge_graph("doc:" + document_id, max_depth=1, max_nodes=350)
@@ -167,8 +167,8 @@ async def graph_view(user_id: str, focus: str = "*") -> dict:
     result = await graph.get_knowledge_graph(focus, max_depth=2, max_nodes=350)
     pool = await fetch_optional_pool()
     async with pool.acquire() as conn:
-        owned = {str(r["id"]) for r in await conn.fetch("SELECT id FROM public.documents WHERE created_by_user_id=$1", user_id)}
-        jobs = [dict(r) for r in await conn.fetch("SELECT document_id::text,status,attempts,error_code FROM public.knowledge_graph_jobs WHERE user_id=$1 AND action='sync' ORDER BY updated_at DESC LIMIT 100", user_id)]
+        owned = {str(r["id"]) for r in await conn.fetch("SELECT id FROM documents WHERE created_by_user_id=?", user_id)}
+        jobs = [dict(r) for r in await conn.fetch("SELECT document_id, status, attempts, error_code FROM knowledge_graph_jobs WHERE user_id=? AND action='sync' ORDER BY updated_at DESC LIMIT 100", user_id)]
     nodes = [{"id": n.id, **n.properties} for n in result.nodes
              if not n.properties.get("document_id") or n.properties["document_id"] in owned]
     allowed = {n["id"] for n in nodes}
@@ -177,7 +177,7 @@ async def graph_view(user_id: str, focus: str = "*") -> dict:
              for e in result.edges if e.source in allowed and e.target in allowed]
     settings = get_settings()
     return {"nodes": nodes, "edges": edges, "truncated": result.is_truncated, "jobs": jobs,
-            "engine": "LightRAG 1.5.7 / PostgreSQL", "embedding_model": settings.embedding_model,
+            "engine": "LightRAG 1.5.7 / SQLite", "embedding_model": settings.embedding_model,
             "dimensions": settings.embedding_dimensions,
             "relation_mode": "文档结构、工具注册关系、原文提及与向量语义关联"}
 
@@ -188,8 +188,9 @@ async def guidance(user_id: str, chunks: list[dict]) -> tuple[str, int]:
     from app.agent.tool_registry import TOOLS
     pool = await fetch_optional_pool()
     doc_ids = list({str(c["document_id"]) for c in chunks if c.get("document_id")})
+    placeholders = ",".join("?" for _ in doc_ids) if doc_ids else "''"
     async with pool.acquire() as conn:
-        owned = {str(r["id"]) for r in await conn.fetch("SELECT id FROM public.documents WHERE created_by_user_id=$1 AND id::text=ANY($2)", user_id, doc_ids)}
+        owned = {str(r["id"]) for r in await conn.fetch(f"SELECT id FROM documents WHERE created_by_user_id=? AND id IN ({placeholders})", user_id, *doc_ids)} if doc_ids else set()
     graph = await graph_for(user_id)
     ids = ["chunk:" + str(c["document_id"]) + ":" + str(c["id"]) for c in chunks if str(c.get("document_id")) in owned]
     links = await graph.get_nodes_edges_batch(ids)
@@ -213,15 +214,26 @@ async def guidance(user_id: str, chunks: list[dict]) -> tuple[str, int]:
 
 async def _run_worker() -> None:
     pool = await fetch_optional_pool()
+    from app.db.repositories._sqlite.utils import utc_now_iso
     async with pool.acquire() as conn:
-        await conn.execute("UPDATE public.knowledge_graph_jobs SET status='pending' WHERE status='indexing'")
+        await conn.execute("UPDATE knowledge_graph_jobs SET status='pending' WHERE status='indexing'")
     while True:
         try:
+            retry_cutoff = utc_now_iso(offset_seconds=-30.0)
             async with pool.acquire() as conn:
-                job = await conn.fetchrow("""UPDATE public.knowledge_graph_jobs SET status='indexing',attempts=attempts+1
-                    WHERE document_id=(SELECT document_id FROM public.knowledge_graph_jobs
-                      WHERE status='pending' OR (status='failed' AND attempts<3 AND updated_at<now()-interval '30 seconds')
-                      ORDER BY updated_at LIMIT 1) RETURNING *""")
+                job = await conn.fetchrow(
+                    """
+                    UPDATE knowledge_graph_jobs
+                    SET status='indexing', attempts=attempts+1
+                    WHERE document_id=(
+                      SELECT document_id FROM knowledge_graph_jobs
+                      WHERE status='pending' OR (status='failed' AND attempts<3 AND updated_at<?)
+                      ORDER BY updated_at LIMIT 1
+                    )
+                    RETURNING *
+                    """,
+                    retry_cutoff,
+                )
             if job is None:
                 await asyncio.sleep(3)
                 continue
@@ -232,7 +244,14 @@ async def _run_worker() -> None:
                 logger.exception("Knowledge graph sync failed for document %s", job["document_id"])
                 status, error = "failed", type(exc).__name__
             async with pool.acquire() as conn:
-                await conn.execute("UPDATE public.knowledge_graph_jobs SET status=$3,error_code=$4,updated_at=now() WHERE document_id=$1 AND version=$2", job["document_id"], job["version"], status, error)
+                await conn.execute(
+                    "UPDATE knowledge_graph_jobs SET status=?, error_code=?, updated_at=? WHERE document_id=? AND version=?",
+                    status,
+                    error,
+                    utc_now_iso(),
+                    job["document_id"],
+                    job["version"],
+                )
         except asyncio.CancelledError:
             raise
         except Exception:

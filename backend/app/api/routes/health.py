@@ -53,7 +53,13 @@ async def health_details() -> JSONResponse:
                 for name in images
             )
         ),
-        _sam3_status(settings.sam3_service_url, settings.sam3_enabled),
+        _sam3_status(
+            settings.sam3_service_url,
+            settings.sam3_enabled,
+            transport=settings.sam3_transport,
+            gateway_url=settings.sam3_gateway_url,
+            gateway_image=settings.sam3_gateway_image,
+        ),
         asyncio.to_thread(_storage_writable),
         _database_healthy(),
     )
@@ -112,21 +118,34 @@ def _mcp_status(*, use_docker: bool, image: str, docker_available: bool) -> dict
     }
 
 
-async def _sam3_status(url: str, enabled: bool) -> dict:
+async def _sam3_status(
+    url: str,
+    enabled: bool,
+    *,
+    transport: str = "local_service",
+    gateway_url: str = "",
+    gateway_image: str = "",
+) -> dict:
     if not enabled:
-        return {"enabled": False, "ready": False, "model": "SAM3"}
+        return {"enabled": False, "ready": False, "model": "SAM3", "transport": transport}
+    if transport == "stdio_docker" and gateway_image:
+        present = await asyncio.to_thread(_image_present, gateway_image, int(time.monotonic() // 30))
+        return {"enabled": True, "ready": bool(present), "model": "SAM3", "transport": transport}
+    target_url = gateway_url if transport == "streamable_http" and gateway_url else url
     try:
-        async with httpx.AsyncClient(timeout=1.5) as client:
-            response = await client.get(f"{url.rstrip('/')}/health")
+        async with httpx.AsyncClient(timeout=1.5, trust_env=False, follow_redirects=False) as client:
+            response = await client.get(f"{target_url.rstrip('/')}/health")
             response.raise_for_status()
             payload = response.json()
         return {
             "enabled": True,
             "ready": payload.get("status") == "ok",
-            **payload,
+            "model": str(payload.get("model") or "SAM3"),
+            "status": str(payload.get("status") or "unknown"),
+            "transport": transport,
         }
     except Exception:
-        return {"enabled": True, "ready": False, "model": "SAM3"}
+        return {"enabled": True, "ready": False, "model": "SAM3", "transport": transport}
 
 
 async def _database_healthy() -> bool:

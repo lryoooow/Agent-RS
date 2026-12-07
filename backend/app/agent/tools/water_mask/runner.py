@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 
 from app.agent.tools.common import (
     IMAGERY_ID_PATTERN,
@@ -15,7 +16,7 @@ from app.agent.tools.common import (
     resolve_imagery_paths,
     validate_band_indices,
 )
-from app.agent.tools.water_mask.formatter import format_water_mask_context
+from app.agent.tools.water_mask.formatter import checked_mask_counts, format_water_mask_context, validated_water_stats
 from app.agent.tools.water_mask.schema import WaterMaskArguments
 from app.agent.types import AgentArtifact, ToolRunResult
 from app.core.settings import get_settings
@@ -68,6 +69,8 @@ async def run_water_mask(args: WaterMaskArguments) -> ToolRunResult:
         )
     except (FileNotFoundError, asyncio.TimeoutError, MCPCallError) as exc:
         logger.warning("Water mask failed: %s", exc)
+        if isinstance(exc, MCPCallError) and "unexpected keyword argument 'threshold'" in str(exc):
+            return _error_result("水体工具镜像不支持指定的固定 NDWI 阈值，请核对工具版本。", "water_tool_version_mismatch")
         code, classified_message = classify_rs_tool_failure(exc)
         return _error_result(
             classified_message or "水体掩膜失败，请稍后重试或检查影像与服务状态。", code
@@ -76,8 +79,28 @@ async def run_water_mask(args: WaterMaskArguments) -> ToolRunResult:
         logger.exception("Water mask unexpected error: %s", exc)
         return _error_result("水体掩膜失败，请稍后重试或检查影像与服务状态。", "unexpected_error")
 
+    try:
+        stats = validated_water_stats(stats, args.threshold)
+    except ValueError as exc:
+        return _error_result(f"水体掩膜的统计结果无法核验：{exc}", "water_statistics_unverified")
+    result_filename = stats.get("output_png")
+    if (not isinstance(result_filename, str) or Path(result_filename).name != result_filename
+            or not result_filename.lower().endswith(".png")
+            or (results_dir / result_filename).is_symlink() or not (results_dir / result_filename).is_file()
+            or (results_dir / result_filename).stat().st_size == 0):
+        return _error_result("水体掩膜缺少本次计算可访问的预览文件。", "artifact_publication_failed")
+    mask_filename = stats.get("output_tif")
+    if (not isinstance(mask_filename, str) or Path(mask_filename).name != mask_filename
+            or not mask_filename.lower().endswith((".tif", ".tiff"))):
+        return _error_result("水体工具未返回可核验的分类栅格。", "artifact_publication_failed")
+    mask_path = results_dir / mask_filename
+    if mask_path.is_symlink() or not mask_path.is_file():
+        return _error_result("水体分类栅格不可访问。", "artifact_publication_failed")
+    try:
+        stats = await asyncio.to_thread(checked_mask_counts, source_path, mask_path, stats)
+    except (ValueError, OSError) as exc:
+        return _error_result(f"水体掩膜与统计无法核对：{exc}", "water_statistics_unverified")
     stats = {**stats, "resolved_bands": bands}
-    result_filename = str(stats.get("output_png") or "water_mask_colored.png")
     execution_info = ToolExecutionInfo(mode="docker_mcp", fallback_used=False)
     geospatial_result = {
         "type": "water_mask",
@@ -86,7 +109,13 @@ async def run_water_mask(args: WaterMaskArguments) -> ToolRunResult:
         "bounds": read_bounds(imagery_dir / "metadata.json"),
         "stats": {
             **provenance_stats(stats, bands),
-            "water_pct": stats.get("water_pct"),
+            "water_pixels": stats["water_pixels"],
+            "non_water_pixels": stats["non_water_pixels"],
+            "nodata_pixels": stats["nodata_pixels"],
+            "total_pixels": stats["total_pixels"],
+            "valid_pixels": stats["valid_pixels"],
+            "percentage_denominator": stats["percentage_denominator"],
+            "water_pct": stats["water_pct"],
             "non_water_pct": stats.get("non_water_pct"),
             "nodata_pct": stats.get("nodata_pct"),
             "ndwi_threshold": stats.get("ndwi_threshold"),

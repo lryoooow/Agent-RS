@@ -5,3 +5,4 @@ COPY gateway.py /app/gateway.py
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 USER 65532:65532
 ENTRYPOINT ["python", "-u", "/app/gateway.py"]
+

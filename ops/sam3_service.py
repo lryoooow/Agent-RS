@@ -1,23 +1,35 @@
-"""Loopback HTTP inference for the Agent-RS image segmentation tool."""
+"""Loopback-only SAM3 image inference service for the Hygon DCU host.
+
+The systemd unit supplies the validated SAM3 lab paths and Hygon runtime library
+environment. Agent-RS sends only RGB PNGs created from imagery the current user
+already owns; this process never reads arbitrary client paths.
+"""
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import sys
 import time
 from typing import Any
+
+LAB_ROOT = Path(os.environ.get("SAM3_LAB_ROOT", "/home/LRY/sam3-runtime-releases/20260922-meta-2345a4ad")).resolve()
+for entry in (LAB_ROOT / "source",):
+    sys.path.insert(0, str(entry))
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 from PIL import Image
 
-from ops.sam3_runtime import CHECKPOINT_SHA256, SOURCE_COMMIT, SOURCE_SHA256
-from ops.sam3_runtime.geometry import deduplicate, make_instance, tiles, union_mask
+from ops.sam3_runtime.geometry import deduplicate, make_instance, tiles
 from ops.sam3_runtime.runtime import Engine
 
-ALLOWED_ROOT = Path(os.environ["SAM3_ALLOWED_ROOT"]).expanduser().resolve(strict=True)
+ALLOWED_ROOT = Path(
+    os.environ.get("SAM3_ALLOWED_ROOT", "/home/LRY/Agent-RS/storage/imagery")
+).resolve()
 MAX_PIXELS = int(os.environ.get("SAM3_MAX_PIXELS", str(64 * 1024 * 1024)))
 TILE_SIZE = int(os.environ.get("SAM3_TILE_SIZE", "1024"))
 TILE_OVERLAP = int(os.environ.get("SAM3_TILE_OVERLAP", "256"))
@@ -31,6 +43,9 @@ CONFIDENCE_THRESHOLD = float(os.environ.get("SAM3_CONFIDENCE_THRESHOLD", "0.25")
 # 该阈值与 geometry.deduplicate 的跨切片碎片合并判据互补：后者只合并来自不同
 # 切片的视角对，不处理孤立噪声碎块。设为 0 可关闭过滤。
 MIN_INSTANCE_AREA = int(os.environ.get("SAM3_MIN_INSTANCE_AREA", "32"))
+SOURCE_COMMIT = "2345a4ad109ac29c569da749c91d84f10dc08c40"
+SOURCE_SHA256 = "26a4f92919756ad412e111b20868f4bc1f2b2d7170214ab5cdae1669d6051f1a"
+CHECKPOINT_SHA256 = "9999e2341ceef5e136daa386eecb55cb414446a00ac2b55eb2dfd2f7c3cf8c9e"
 if not 0.0 <= CONFIDENCE_THRESHOLD <= 1.0:
     raise RuntimeError("SAM3 confidence threshold must be within [0, 1]")
 if TILE_SIZE < 64 or not 0 <= TILE_OVERLAP < TILE_SIZE or MAX_PIXELS < 1:
@@ -63,6 +78,26 @@ loaded_at: float | None = None
 _inference_lock = asyncio.Lock()
 
 
+_gpu_worker: ThreadPoolExecutor | None = None
+
+
+def _on_gpu(function, *args):
+    # HIP can allocate scratch space per host thread. Model loading and serialized
+    # requests must use the same worker, including after an HTTP cancellation.
+    global _gpu_worker
+    if _gpu_worker is None:
+        _gpu_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sam3-inference")
+    return asyncio.get_running_loop().run_in_executor(_gpu_worker, function, *args)
+
+
+@app.on_event("shutdown")
+async def stop_gpu_worker():
+    global _gpu_worker
+    if _gpu_worker is not None:
+        worker, _gpu_worker = _gpu_worker, None
+        await asyncio.to_thread(worker.shutdown, wait=True)
+
+
 def _allowed(path_value: str, *, directory: bool = False) -> Path:
     path = Path(path_value).resolve()
     if not path.is_relative_to(ALLOWED_ROOT):
@@ -77,19 +112,8 @@ def _allowed(path_value: str, *, directory: bool = False) -> Path:
 @app.on_event("startup")
 async def load_model() -> None:
     global engine, loaded_at
-    engine = await asyncio.to_thread(Engine, CONFIDENCE_THRESHOLD)
+    engine = await _on_gpu(Engine, CONFIDENCE_THRESHOLD)
     loaded_at = time.time()
-
-
-def _runtime_info() -> dict[str, Any]:
-    return {
-        "provider": "meta_official_sam3",
-        "source_commit": SOURCE_COMMIT,
-        "source_sha256": SOURCE_SHA256,
-        "checkpoint_sha256": CHECKPOINT_SHA256,
-        "device": getattr(engine, "device", None),
-        "gpu": getattr(engine, "gpu", None),
-    }
 
 
 @app.get("/health")
@@ -97,7 +121,11 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok" if engine is not None else "loading",
         "model": "SAM3",
-        **_runtime_info(),
+        "device": "hygon-dcu",
+        "provider": "meta_official_sam3",
+        "source_commit": SOURCE_COMMIT,
+        "source_sha256": SOURCE_SHA256,
+        "checkpoint_sha256": CHECKPOINT_SHA256,
         "confidence_threshold": CONFIDENCE_THRESHOLD,
         "tile_size": TILE_SIZE,
         "tile_overlap": TILE_OVERLAP,
@@ -184,6 +212,7 @@ def _infer(request: InferRequest, input_path: Path, output_dir: Path) -> dict[st
             "embedding_seconds": embedding_seconds,
             "valid_pixels": int(valid[y0:y1, x0:x1].sum()),
             "counts": counts,
+            "confidence_by_concept": {k: v["confidence"] for k, v in predictions.items() if "confidence" in v},
         })
 
     instances, suppression_audit = deduplicate(candidates)
@@ -194,27 +223,41 @@ def _infer(request: InferRequest, input_path: Path, output_dir: Path) -> dict[st
     instances = retained
     instances.sort(key=lambda item: (request.concepts.index(item.concept), -item.score, item.ident))
     label_map = np.zeros((image.height, image.width), dtype=np.uint32)
-    union = union_mask(instances, image.size)
     rgb = np.asarray(image, dtype=np.float32).copy()
     rng = np.random.default_rng(20260916)
     colors = rng.integers(55, 245, (len(instances), 3), dtype=np.uint8)
     records: list[dict[str, Any]] = []
-    for label_id, (instance, color) in enumerate(zip(instances, colors), start=1):
+    fully_occluded = []
+    for instance, color in zip(instances, colors):
         x0, y0, x1, y1 = instance.box
-        region = rgb[y0:y1, x0:x1]
-        region[instance.mask] = region[instance.mask] * 0.52 + color * 0.48
         target = label_map[y0:y1, x0:x1]
-        target[np.logical_and(instance.mask, target == 0)] = label_id
+        visible = instance.mask & (target == 0)
+        displayed_area = int(np.count_nonzero(visible))
+        if displayed_area == 0:
+            fully_occluded.append({"id": instance.ident, "concept": instance.concept,
+                                   "score": instance.score, "model_mask_pixels": instance.area,
+                                   "model_bbox_xyxy": list(instance.box)})
+            continue
+
+        label_id = len(records) + 1
+        target[visible] = label_id
+        region = rgb[y0:y1, x0:x1]
+        region[visible] = region[visible] * 0.52 + color * 0.48
+        ys, xs = np.nonzero(visible)
         records.append({
             "label_id": label_id,
             "id": instance.ident,
             "concept": instance.concept,
             "score": instance.score,
-            "bbox_xyxy": list(instance.box),
-            "mask_pixels": instance.area,
+            "bbox_xyxy": [x0 + int(xs.min()), y0 + int(ys.min()),
+                          x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1],
+            "mask_pixels": displayed_area,
+            "model_mask_pixels": instance.area,
+            "model_bbox_xyxy": list(instance.box),
             "touches_internal_tile_edge": instance.truncated,
             "source_tiles": list(instance.source_tiles),
         })
+    union = label_map > 0
 
     overlay_name = "sam3_overlay.png"
     union_name = "sam3_union.png"
@@ -227,18 +270,22 @@ def _infer(request: InferRequest, input_path: Path, output_dir: Path) -> dict[st
     (output_dir / instances_name).write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     metrics = {
         "model": "SAM3",
-        **_runtime_info(),
+        "provider": "meta_official_sam3",
+        "source_commit": SOURCE_COMMIT,
+        "checkpoint_sha256": CHECKPOINT_SHA256,
         "confidence_threshold": CONFIDENCE_THRESHOLD,
         "min_instance_area": MIN_INSTANCE_AREA,
         "dropped_fragments": dropped_fragments,
+        "device": "hygon-dcu",
         "input_size": list(image.size),
         "tile_size": TILE_SIZE,
         "tile_overlap": TILE_OVERLAP,
         "tile_count": len(extents),
         "raw_instances": len(candidates),
-        "instance_count": len(instances),
+        "instance_count": len(records),
+        "fully_occluded_instances": fully_occluded,
         "suppressed_duplicates": len(suppression_audit),
-        "counts": {concept: sum(item.concept == concept for item in instances) for concept in request.concepts},
+        "counts": {concept: sum(item["concept"] == concept for item in records) for concept in request.concepts},
         "union_pixels": int(union.sum()),
         "compute_seconds": time.perf_counter() - started,
         "steps": step_summaries,
@@ -260,19 +307,22 @@ async def infer(request: InferRequest, response: Response) -> dict[str, Any]:
     if engine is None:
         raise HTTPException(status_code=503, detail="model is still loading")
     input_path = _allowed(request.input_path)
-    output_dir = _allowed(request.output_dir, directory=True)
-    if output_dir != input_path.parent:
+    if Path(request.output_dir).resolve() != input_path.parent:
         raise HTTPException(status_code=400, detail="output directory must be the input job directory")
+    output_dir = _allowed(request.output_dir, directory=True)
+    infer_timeout = float(os.environ.get("SAM3_INFERENCE_TIMEOUT_SECONDS", "300"))
     async with _inference_lock:
-        task=asyncio.create_task(asyncio.to_thread(_infer, request, input_path, output_dir))
+        task=_on_gpu(_infer, request, input_path, output_dir)
         try:
-            result=await asyncio.shield(task)
+            result=await asyncio.wait_for(asyncio.shield(task), timeout=infer_timeout)
             response.headers["X-SAM3-Settled"]="1"
             return result
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="SAM3 inference timed out") from exc
         except asyncio.CancelledError:
             # Keep the GPU slot until the actual native worker finishes.
             while not task.done():
-                try: await asyncio.shield(task)
+                try: await asyncio.wait_for(asyncio.shield(task), timeout=infer_timeout)
                 except asyncio.CancelledError: continue
                 except Exception: break
             raise

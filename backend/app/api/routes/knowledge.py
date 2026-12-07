@@ -31,8 +31,13 @@ async def retry_graph():
     pool = await fetch_optional_pool()
     if pool is None:
         raise HTTPException(503, "数据库不可用")
+    from app.db.repositories._sqlite.utils import utc_now_iso
     async with pool.acquire() as conn:
-        await conn.execute("UPDATE public.knowledge_graph_jobs SET status='pending',attempts=0,error_code=NULL,version=version+1,updated_at=now() WHERE user_id=$1 AND status='failed'", get_current_user_id())
+        await conn.execute(
+            "UPDATE knowledge_graph_jobs SET status='pending', attempts=0, error_code=NULL, version=version+1, updated_at=? WHERE user_id=? AND status='failed'",
+            utc_now_iso(),
+            get_current_user_id(),
+        )
     return {"queued": True}
 
 
@@ -49,7 +54,11 @@ async def import_guides():
     async with _import_lock:
         for relative in paths:
             async with pool.acquire() as conn:
-                exists = await conn.fetchval("SELECT id FROM public.documents WHERE created_by_user_id=$1 AND metadata->>'platform_guide'=$2", user_id, relative)
+                exists = await conn.fetchval(
+                    "SELECT id FROM documents WHERE created_by_user_id=? AND json_extract(metadata, '$.platform_guide')=?",
+                    user_id,
+                    relative,
+                )
             if exists:
                 continue
             content = (root / relative).read_text(encoding="utf-8")

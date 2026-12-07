@@ -26,7 +26,7 @@ _ERROR_STATUS = {
 
 
 class ReportCreateRequest(BaseModel):
-    conversation_id: str = Field(min_length=1)
+    conversation_id: str | None = None
     imagery_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{12}$")
 
 
@@ -40,13 +40,19 @@ class ReportCreateResponse(BaseModel):
 async def create_report(request: ReportCreateRequest) -> ReportCreateResponse:
     user_id = get_current_user_id()
     try:
-        # G8：非法 conversation_id 与"对话不存在"同形（404），不再把坏字符串
-        # 打到 DB 引发 DataError→500。
-        conversation_id = require_uuid(
-            request.conversation_id,
-            code="conversation_forbidden",
-            message="未找到该对话或无权访问，无法生成报告。",
-        )
+        conversation_id: str | None = None
+        if request.conversation_id is not None:
+            # G8：非法 conversation_id 与"对话不存在"同形（404），不再把坏字符串
+            # 打到 DB 引发 DataError→500。
+            conversation_id = require_uuid(
+                request.conversation_id,
+                code="conversation_forbidden",
+                message="未找到该对话或无权访问，无法生成报告。",
+            )
+        else:
+            from app.core.settings import get_settings
+            if get_settings().database_enabled:
+                raise ReportError("缺少对话上下文，无法定位要汇总的分析结果。", code="no_conversation")
         artifact = await build_conversation_report(
             conversation_id=conversation_id,
             user_id=user_id,
@@ -64,12 +70,13 @@ async def create_report(request: ReportCreateRequest) -> ReportCreateResponse:
     )
     # The button bypasses the chat engine, so persist its download card here.
     # This lets reopening the conversation restore the same report artifact.
-    await save_assistant_response(
-        PersistenceContext(user_id=user_id, conversation_id=request.conversation_id),
-        content="分析报告已生成",
-        # This endpoint renders existing results locally, without a model call.
-        usage={"input_tokens": 0, "output_tokens": 0},
-        finish_reason="stop",
-        geospatial_result={"type": "report", **response.model_dump()},
-    )
+    if conversation_id:
+        await save_assistant_response(
+            PersistenceContext(user_id=user_id, conversation_id=conversation_id),
+            content="分析报告已生成",
+            # This endpoint renders existing results locally, without a model call.
+            usage={"input_tokens": 0, "output_tokens": 0},
+            finish_reason="stop",
+            geospatial_result={"type": "report", **response.model_dump()},
+        )
     return response

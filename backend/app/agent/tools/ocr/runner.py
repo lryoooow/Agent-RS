@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.agent.tools.common import (
     IMAGERY_ID_PATTERN,
+    classify_rs_tool_failure,
     execution_metadata,
     imagery_not_found_result,
     invalid_bands_result,
@@ -68,7 +69,8 @@ async def run_ocr(args: OcrArguments) -> ToolRunResult:
         )
     except (FileNotFoundError, asyncio.TimeoutError, MCPCallError) as exc:
         logger.warning("OCR failed: %s", exc)
-        return _error_result("影像 OCR 失败，请稍后重试或检查影像与服务状态。", "mcp_error")
+        code, classified_message = classify_rs_tool_failure(exc)
+        return _error_result(classified_message or "影像 OCR 失败，请稍后重试或检查影像与服务状态。", code)
     except Exception as exc:
         logger.exception("OCR unexpected error: %s", exc)
         return _error_result("影像 OCR 失败，请稍后重试或检查影像与服务状态。", "unexpected_error")

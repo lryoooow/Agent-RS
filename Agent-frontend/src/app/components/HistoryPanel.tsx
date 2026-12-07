@@ -9,6 +9,7 @@ import {
   renameConversation,
   deleteConversation,
   type ConversationItem,
+  type ConversationWorkspaceState,
 } from "../lib/conversations-api";
 
 export function HistoryPanel({
@@ -19,6 +20,7 @@ export function HistoryPanel({
   onOpen: (
     id: string,
     messages: { role: string; content: string; metadata?: Record<string, unknown> | null }[],
+    workspaceState?: ConversationWorkspaceState,
   ) => void;
   // 当前正在聊的会话 id（来自 useChatController）；用于判断删除的是否为激活会话。
   activeConversationId?: string | null;
@@ -60,12 +62,13 @@ export function HistoryPanel({
       const messages = await listConversationMessages(id);
       // 过期请求：用户已点击更新的会话，丢弃本次结果，不得覆盖最新选择。
       if (seq !== openSeqRef.current) return;
-      onOpen(
-        id,
-        // 透传 metadata：loadConversation 据此还原 geospatial_result/tool_result，
-        // 让分析结果卡片（NDVI/检测/分类等）在重开历史会话时重现，而非只剩文字。
-        messages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
-      );
+      const matched = items.find((item) => item.id === id);
+      const mapped = messages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata }));
+      if (matched?.workspace_state && Object.keys(matched.workspace_state).length > 0) {
+        onOpen(id, mapped, matched.workspace_state);
+      } else {
+        onOpen(id, mapped);
+      }
     } catch (err) {
       // 过期请求的错误同样不得展示，避免误导用户以为最新选择失败。
       if (seq !== openSeqRef.current) return;

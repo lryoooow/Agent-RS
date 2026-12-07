@@ -77,7 +77,11 @@ class LocalFileSystemStore:
     """
 
     def __init__(self, root: Path | None = None) -> None:
-        self._root = root or imagery_root(create=True)
+        self._explicit_root = root
+
+    @property
+    def _root(self) -> Path:
+        return self._explicit_root if self._explicit_root is not None else imagery_root(create=True)
 
     def _abs(self, key: str) -> Path:
         # key 用 posix 风格 '/' 分隔；Path 在 Windows 下也能正确解析。

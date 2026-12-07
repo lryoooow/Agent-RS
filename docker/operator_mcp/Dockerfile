@@ -1,7 +1,7 @@
-ARG OPERATOR_IMAGE=rs-tools-mcp:0.1.0
+ARG OPERATOR_IMAGE=rs-tools-mcp:0.2.0
 FROM ${OPERATOR_IMAGE}
 USER root
-# Reuse the operator image's installed compute dependencies.
+# Keep the vendor's Torch/DCU packages in their original environment.
 RUN python -m venv --system-site-packages /opt/operator-mcp && \
     /opt/operator-mcp/bin/pip install --no-cache-dir \
       "fastmcp==4.2.1; python_version >= '3.11'" "fastmcp==2.14.7; python_version < '3.11'"

@@ -33,6 +33,15 @@ async def bootstrap_config() -> BootstrapConfigResponse:
 )
 async def config() -> ConfigResponse:
     settings = get_settings()
+    framework = settings.agent_engine_backend
+    if settings.agent_engine_backend_file:
+        try:
+            from pathlib import Path
+            override = Path(settings.agent_engine_backend_file).read_text(encoding="utf-8").strip().lower()
+            if override in ("autogen", "langgraph"):
+                framework = override
+        except OSError:
+            pass
     return ConfigResponse(
         provider=settings.ai_provider,
         base_url_configured=bool(settings.ai_base_url),
@@ -49,7 +58,7 @@ async def config() -> ConfigResponse:
         web_search_configured=bool(settings.tavily_api_key.strip()),
         auth_required=settings.auth_required,
         invite_required=False,  # 邀请码准入已于 2026-06-24 移除
-        agent_framework="autogen",
+        agent_framework=framework,
         available_flows=available_flows(),
         auto_flow_enabled=settings.agent_auto_flow_enabled,
     )

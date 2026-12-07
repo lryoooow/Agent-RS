@@ -18,12 +18,13 @@ import mcp_server as operator
 
 server = FastMCP(operator.SERVER_NAME)
 HTTP = os.environ.get("MCP_TRANSPORT", "stdio") == "streamable_http"
+_CONCURRENCY = asyncio.Semaphore(max(1, int(os.environ.get("MCP_OPERATOR_MAX_CONCURRENCY", "1"))))
 
 
 def validate_paths(args):
     source = Path(args["input_path"]).resolve(strict=True)
     jobs = Path("/jobs").resolve()
-    if (source.name != "source.tif" or source.parent.name != "input" or source.parents[2] != jobs or
+    if (len(source.parents) < 3 or source.name != "source.tif" or source.parent.name != "input" or source.parents[2] != jobs or
             not re.fullmatch(r"job-[a-zA-Z0-9_-]+", source.parents[1].name)):
         raise ValueError("invalid staged input")
     job = source.parents[1]
@@ -50,13 +51,14 @@ class OperatorTool(Tool):
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": self.name, "arguments": arguments, "_meta": {"agent-rs/compact-result": True}}}
         options = {"progress": progress} if self.name == "detect_objects" else {}
-        work = asyncio.create_task(asyncio.to_thread(operator.handle, request, **options))
-        try:
-            reply = await asyncio.shield(work)
-        except asyncio.CancelledError:
-            cancelled.set()
-            await asyncio.gather(work, return_exceptions=True)
-            raise
+        async with _CONCURRENCY:
+            work = asyncio.create_task(asyncio.to_thread(operator.handle, request, **options))
+            try:
+                reply = await asyncio.shield(work)
+            except asyncio.CancelledError:
+                cancelled.set()
+                await asyncio.gather(work, return_exceptions=True)
+                raise
         result = reply.get("result", {})
         if "error" in reply or result.get("isError"):
             raise ValueError(next((v["text"] for v in result.get("content", []) if v.get("type") == "text"), "operator failed"))

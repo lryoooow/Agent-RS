@@ -30,7 +30,14 @@ async def infer_via_gateway(job_dir: Path, concepts: list[str]) -> dict:
     else:
         if not settings.sam3_gateway_url or not settings.sam3_gateway_token:
             raise MCPCallError("SAM3 网关需要已配置的 MCP 端点和令牌")
+        try:
+            host = (urlsplit(settings.sam3_gateway_url).hostname or "").lower()
+        except ValueError as exc:
+            raise MCPCallError("SAM3 网关端点地址无效") from exc
+        if not host:
+            raise MCPCallError("SAM3 网关端点地址无效")
         client = StreamableHTTPMCPClient(settings.sam3_gateway_url,
-                allowed_hosts={urlsplit(settings.sam3_gateway_url).hostname}, operator=True,
+                allowed_hosts={host}, operator=True,
                 timeout_seconds=timeout + 10, bearer_token=settings.sam3_gateway_token)
     return await client.call_tool("segment_instances", {"job": job, "concepts": concepts}, on_progress=current_progress())
+

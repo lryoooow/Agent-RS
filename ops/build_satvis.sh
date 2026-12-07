@@ -44,4 +44,18 @@ mkdir -p "$TARGET_DIR"
 cp -a dist/. "$TARGET_DIR/"
 cp LICENSE "$TARGET_DIR/LICENSE.txt"
 
+# Overlay Agent-RS G4 real-time day/night globe upgrade, HD sprites, and 3D satellite models.
+if [ -d "$REPO_ROOT/ops/satvis-assets/globe-upgrade" ]; then
+  cp -a "$REPO_ROOT/ops/satvis-assets/globe-upgrade/." "$TARGET_DIR/"
+  python3 - "$TARGET_DIR/index.html" <<'PY'
+import pathlib, sys
+html_path = pathlib.Path(sys.argv[1])
+text = html_path.read_text(encoding="utf-8")
+tag = '<script src="./agent-rs-globe-upgrade.js"></script>'
+if tag not in text:
+    text = text.replace("</body>", f"  {tag}\n</body>", 1)
+    html_path.write_text(text, encoding="utf-8")
+PY
+fi
+
 python3 "$REPO_ROOT/ops/verify_release.py" "$REPO_ROOT"

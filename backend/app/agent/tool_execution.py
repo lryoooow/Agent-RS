@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -105,7 +106,10 @@ async def prepare_tool_call(
             ),
         )
 
-    access_error = await validate_tool_access(tool_name, validated.model_dump(), user_id)
+    if "tool" in inspect.signature(validate_tool_access).parameters:
+        access_error = await validate_tool_access(tool_name, validated.model_dump(), user_id, tool=tool)
+    else:
+        access_error = await validate_tool_access(tool_name, validated.model_dump(), user_id)
     if access_error:
         return PrepareRejected(
             failure="access_denied",

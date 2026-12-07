@@ -5,6 +5,7 @@ import logging
 
 from app.agent.tools.common import (
     IMAGERY_ID_PATTERN,
+    classify_rs_tool_failure,
     execution_metadata,
     imagery_not_found_result,
     invalid_bands_result,
@@ -71,7 +72,10 @@ async def run_detect(args: DetectArguments) -> ToolRunResult:
             return _error_result("检测服务尚未部署或运行环境缺失，本次未进行模型推理。需要管理员修复服务，换一轮重试不会解决。", "service_unavailable")
         if isinstance(exc, asyncio.TimeoutError):
             return _error_result("检测推理超时，未取得结果。需检查服务负载或缩小分析范围，不能直接归因于影像或参数。", "inference_timeout")
-        return _error_result("检测服务执行失败，未取得检测结果。详细原因已记录服务器日志，需要排查后再执行；不能据此判定参数无误或建议无条件重试。", "mcp_error")
+        code, classified_message = classify_rs_tool_failure(exc)
+        if code == "docker_unavailable":
+            return _error_result(classified_message, code)
+        return _error_result("检测服务执行失败，未取得检测结果。详细原因已记录服务器日志，需要排查后再执行；不能据此判定参数无误或建议无条件重试。", code)
     except Exception as exc:
         logger.exception("Object detection unexpected error: %s", exc)
         return _error_result("检测服务异常，未取得结果。错误已记录服务器日志，需修复后再执行。", "unexpected_error")

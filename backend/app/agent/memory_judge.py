@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 
-from app.agent.config import resolve_ai_config
+from app.agent.config import ResolvedAIConfig, resolve_ai_config
 from app.agent.engine import MemoryDecision, PgVectorMemory, decide_memory
+from app.agent.errors import AIError
 from app.agent.memory_types import DEFAULT_IMPORTANCE, DEFAULT_MEMORY_TYPE, MEMORY_TYPES
 from app.core.settings import get_settings
 from app.db.pool import fetch_optional_pool
@@ -51,6 +52,7 @@ async def maybe_store_memory(
     user_content: str,
     assistant_content: str,
     source_message_id: str,
+    ai_config: ResolvedAIConfig | None = None,
 ) -> None:
     settings = get_settings()
     if not settings.storage_active or not settings.memory_judge_enabled:
@@ -60,7 +62,18 @@ async def maybe_store_memory(
     if await fetch_optional_pool() is None:
         return
 
-    config = resolve_ai_config(request_model=settings.memory_judge_model or None)
+    if ai_config is not None:
+        if ai_config.provider == "local" or not ai_config.api_key:
+            return
+        config = ai_config
+        model_override = settings.memory_judge_model or None
+    else:
+        try:
+            config = resolve_ai_config(request_model=settings.memory_judge_model or None)
+        except AIError as exc:
+            logger.warning("Memory judge skipped (config unavailable: %s).", exc.code)
+            return
+        model_override = settings.memory_judge_model or None
     try:
         task = (
             "用户消息：\n"
@@ -70,7 +83,7 @@ async def maybe_store_memory(
         )
         decision = await decide_memory(
             config=config,
-            model_override=settings.memory_judge_model or None,
+            model_override=model_override,
             system_message=MEMORY_JUDGE_PROMPT,
             task=task,
         )
@@ -91,5 +104,14 @@ async def maybe_store_memory(
                 "source_message_id": source_message_id,
             },
         )
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, AIError) or type(exc).__name__ in {
+            "AuthenticationError",
+            "PermissionDeniedError",
+            "RateLimitError",
+            "APIConnectionError",
+            "APITimeoutError",
+        }:
+            logger.warning("Memory judge skipped due to upstream %s.", type(exc).__name__)
+            return
         logger.exception("Memory judge pipeline failed.")

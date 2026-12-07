@@ -3,11 +3,35 @@ from typing import Awaitable, Callable, Literal
 
 from pydantic import BaseModel
 
+from app.agent.tools.active_fires.runner import active_fires_available, run_active_fires
+from app.agent.tools.active_fires.schema import (
+    ACTIVE_FIRES_TOOL_DESCRIPTION,
+    ACTIVE_FIRES_TOOL_NAME,
+    ActiveFiresArguments,
+)
 from app.agent.tools.band_composite.runner import run_band_composite
 from app.agent.tools.band_composite.schema import (
     BAND_COMPOSITE_TOOL_DESCRIPTION,
     BAND_COMPOSITE_TOOL_NAME,
     BandCompositeArguments,
+)
+from app.agent.tools.change_detection.runner import run_change_detection
+from app.agent.tools.change_detection.schema import (
+    CHANGE_DETECTION_TOOL_DESCRIPTION,
+    CHANGE_DETECTION_TOOL_NAME,
+    ChangeDetectionArguments,
+)
+from app.agent.tools.eo_foundation.runner import eo_foundation_available, run_eo_foundation
+from app.agent.tools.eo_foundation.schema import (
+    EO_FOUNDATION_TOOL_DESCRIPTION,
+    EO_FOUNDATION_TOOL_NAME,
+    EOFoundationArguments,
+)
+from app.agent.tools.spatial_overlay.runner import run_spatial_overlay
+from app.agent.tools.spatial_overlay.schema import (
+    SPATIAL_OVERLAY_TOOL_DESCRIPTION,
+    SPATIAL_OVERLAY_TOOL_NAME,
+    SpatialOverlayArguments,
 )
 from app.agent.tools.clip_reproject.runner import run_clip_reproject
 from app.agent.tools.clip_reproject.schema import (
@@ -183,6 +207,22 @@ async def _run_imagery_search(args: ImagerySearchArguments) -> ToolRunResult:
 
 async def _run_scene_fetch(args: SceneFetchArguments) -> ToolRunResult:
     return await run_scene_fetch(args)
+
+
+async def _run_spatial_overlay(args: SpatialOverlayArguments) -> ToolRunResult:
+    return await run_spatial_overlay(args)
+
+
+async def _run_change_detection(args: ChangeDetectionArguments) -> ToolRunResult:
+    return await run_change_detection(args)
+
+
+async def _run_active_fires(args: ActiveFiresArguments) -> ToolRunResult:
+    return await run_active_fires(args)
+
+
+async def _run_eo_foundation(args: EOFoundationArguments) -> ToolRunResult:
+    return await run_eo_foundation(args)
 
 
 TOOLS: dict[str, RegisteredTool] = {
@@ -385,6 +425,53 @@ TOOLS: dict[str, RegisteredTool] = {
         enabled=web_search_tool_available,
         scope="shared",
         tags=("search", "web"),
+    ),
+    "spatial_overlay_assets": RegisteredTool(
+        name="spatial_overlay_assets",
+        definition=build_function_definition(
+            SPATIAL_OVERLAY_TOOL_NAME, SPATIAL_OVERLAY_TOOL_DESCRIPTION, SpatialOverlayArguments
+        ),
+        argument_model=SpatialOverlayArguments,
+        runner=_run_spatial_overlay,
+        agent_name="spectral_agent",
+        resource_kind="none",
+        tags=("imagery", "vector", "overture", "disaster"),
+    ),
+    "change_detection": RegisteredTool(
+        name="change_detection",
+        definition=build_function_definition(
+            CHANGE_DETECTION_TOOL_NAME, CHANGE_DETECTION_TOOL_DESCRIPTION, ChangeDetectionArguments
+        ),
+        argument_model=ChangeDetectionArguments,
+        runner=_run_change_detection,
+        agent_name="spectral_agent",
+        resource_kind="imagery",
+        tags=("imagery", "change", "disaster"),
+    ),
+    "query_active_fires": RegisteredTool(
+        name="query_active_fires",
+        definition=build_function_definition(
+            ACTIVE_FIRES_TOOL_NAME, ACTIVE_FIRES_TOOL_DESCRIPTION, ActiveFiresArguments
+        ),
+        argument_model=ActiveFiresArguments,
+        runner=_run_active_fires,
+        agent_name="shared",
+        resource_kind="none",
+        enabled=active_fires_available,
+        scope="shared",
+        tags=("disaster", "wildfire", "firms"),
+    ),
+    "eo_foundation_segment": RegisteredTool(
+        name="eo_foundation_segment",
+        definition=build_function_definition(
+            EO_FOUNDATION_TOOL_NAME, EO_FOUNDATION_TOOL_DESCRIPTION, EOFoundationArguments
+        ),
+        argument_model=EOFoundationArguments,
+        runner=_run_eo_foundation,
+        agent_name="segmentation_agent",
+        resource_kind="imagery",
+        enabled=eo_foundation_available,
+        tags=("imagery", "segmentation", "foundation_model", "gpu"),
     ),
 }
 

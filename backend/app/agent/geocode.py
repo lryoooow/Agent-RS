@@ -171,15 +171,68 @@ def _zoom_for_bbox(bbox: list[str] | None) -> int:
     return 4
 
 
-async def forward_geocode(query: str) -> dict | None:
-    """正向地理编码：地名 → {display_name, center:[lon,lat], bbox?, zoom}。
+_COORD_PAIR_RE = re.compile(
+    r"^\s*([+-]?\d{1,3}(?:\.\d+)?)\s*°?\s*([NSEWnsew])?\s*[,，;\s]+\s*([+-]?\d{1,3}(?:\.\d+)?)\s*°?\s*([NSEWnsew])?\s*$"
+)
 
-    供「对话控图」和影像检索共用。Photon 是主服务，Nominatim 是备用；
+
+def _parse_direct_coordinates(query: str) -> tuple[float, float] | None:
+    """解析直接输入的经纬度坐标，返回 (lon, lat)；非坐标文本返回 None。
+
+    避免将 "39.9042, 116.4074" 送入 Photon/Nominatim 文本模糊检索导致错跳到无关街道/国家。
+    """
+    match = _COORD_PAIR_RE.match(query)
+    if not match:
+        return None
+    raw_a, hemi_a, raw_b, hemi_b = match.groups()
+    try:
+        a = float(raw_a)
+        b = float(raw_b)
+    except ValueError:
+        return None
+    ha = (hemi_a or "").upper()
+    hb = (hemi_b or "").upper()
+    if ha in {"S", "W"}:
+        a = -abs(a)
+    if hb in {"S", "W"}:
+        b = -abs(b)
+    if ha in {"N", "S"} and hb in {"E", "W"}:
+        lat, lon = a, b
+    elif ha in {"E", "W"} and hb in {"N", "S"}:
+        lon, lat = a, b
+    elif not ha and not hb:
+        # 必须至少一方含小数点，避免把纯整数门牌/邮编（如 "100 200"）误当坐标
+        if "." not in raw_a and "." not in raw_b:
+            return None
+        if abs(a) > 90.0 and abs(a) <= 180.0 and abs(b) <= 90.0:
+            lon, lat = a, b
+        else:
+            lat, lon = a, b
+    else:
+        return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+    return (lon, lat)
+
+
+async def forward_geocode(query: str) -> dict | None:
+    """正向地理编码：地名或直接坐标 → {display_name, center:[lon,lat], bbox?, zoom}。
+
+    供「对话控图」和影像检索共用。坐标直解优先；地名走 Photon 主服务、Nominatim 备用；
     任一公共服务暂时不可达时，另一条链路仍可完成定位。
     """
     q = (query or "").strip()
     if not q:
         return None
+    direct = _parse_direct_coordinates(q)
+    if direct is not None:
+        lon, lat = direct
+        return {
+            "display_name": f"{lat:.4f}, {lon:.4f}",
+            "center": [lon, lat],
+            "zoom": 13,
+            "provider": "coordinates",
+        }
     key = q.lower()
     cached = _FORWARD_CACHE.get(key)
     if cached is not None:

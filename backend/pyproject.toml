@@ -24,6 +24,7 @@ dependencies = [
   "pdf2image>=1.17.0",
   "Pillow>=10.0.0",
   "rasterio>=1.3.0",
+  "shapely>=2.0",
   "numpy>=1.24.0",
   "tiktoken>=0.7.0",
   # AutoGen 编排层。业务代码不直接 import autogen_*，一律经 app/agent/engine/ 适配层，
@@ -49,8 +50,7 @@ langgraph = ["langchain>=1.0.0,<2", "langgraph>=1.0.0,<2", "langchain-openai>=1.
 dev = [
   "pytest>=8.2.0",
   "pytest-asyncio>=0.23.0",
-  "scipy>=1.10",
-  "shapely>=2.0"
+  "scipy>=1.10"
 ]
 # 对象存储后端。仅 STORAGE_BACKEND=minio 时需要；本地后端（默认）无需安装。
 # 代码内 minio 为懒加载 import（MinioStore 方法内），未装也不影响本地后端启动。

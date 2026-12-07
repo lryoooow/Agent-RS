@@ -1,10 +1,12 @@
 """Authenticated administration of remote MCP servers."""
+from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.api.deps import require_admin
 from app.core.settings import get_settings
 from app.db.repositories.mcp_servers import RegistryConflictError
+from app.mcp.geospatial_presets import GEOSPATIAL_MCP_PRESETS
 from app.mcp.hub import get_mcp_hub
 from app.mcp.types import MCPCallError, MCPServerSpec
 
@@ -57,6 +59,11 @@ async def perform(operation):
 @router.get("")
 async def servers():
     return [view(server) for server in get_mcp_hub().servers.values()]
+
+
+@router.get("/presets")
+async def presets():
+    return [asdict(item) for item in GEOSPATIAL_MCP_PRESETS]
 
 
 @router.post("/probe")

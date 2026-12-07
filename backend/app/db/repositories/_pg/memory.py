@@ -23,7 +23,7 @@ async def list_relevant_memories(
                1 - (embedding <=> $2::vector) AS score
         FROM public.memories
         WHERE user_id = $1 AND embedding IS NOT NULL
-        ORDER BY embedding <=> $2::vector, id
+        ORDER BY embedding <=> $2::vector
         LIMIT $3
         """
     sql_exact = """

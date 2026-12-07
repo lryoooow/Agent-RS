@@ -122,7 +122,7 @@ async def _run_instance_segment(args: InstanceSegmentArguments) -> ToolRunResult
                     if error or not inference_settled or not isinstance(outcome.get("output"), dict):
                         raise MCPCallError("SAM3 网关未返回完整推理结果")
                     return outcome["output"]
-                async with httpx.AsyncClient(timeout=timeout) as client:
+                async with httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as client:
                     inference_started = True
                     response = await client.post(f"{settings.sam3_service_url.rstrip('/')}/infer",
                         json={"input_path":str(input_png.resolve()),"output_dir":str(job_dir.resolve()),"concepts":args.concepts})
@@ -174,7 +174,7 @@ async def _run_instance_segment(args: InstanceSegmentArguments) -> ToolRunResult
         "model_name": "SAM3",
         "inference_grid": {"width":png_grid[0],"height":png_grid[1]},
         "resampled": promoted.get("resampled", False),
-        "device": result.get("device") or "unknown",
+        "device": result.get("device") or "hygon-dcu",
         "concepts": args.concepts,
         "instance_count": int(result.get("instance_count") or 0),
         "counts": result.get("counts") or {},
@@ -332,7 +332,6 @@ def _promote_outputs(
         grid_width, grid_height = grid
         if union.shape != (grid_height, grid_width) or labels.shape != (grid_height, grid_width):
             raise ValueError("SAM3 output grid does not match inference source")
-        base_profile = src.profile.copy()
         transform = src.transform
         crs = src.crs
         if grid != (src.width, src.height):
@@ -341,21 +340,35 @@ def _promote_outputs(
                 src.width / grid_width, src.height / grid_height
             )
         mask_profile = {
-            **base_profile,
             "driver": "GTiff",
+            "crs": crs,
+            "tiled": True,
             "height": grid_height,
             "width": grid_width,
             "transform": transform,
             "count": 1,
-            "dtype": "uint8",
-            "nodata": 0,
+            "nodata": None,
             "compress": "deflate",
         }
-        with rasterio.open(mask_path, "w", **mask_profile) as dst:
-            dst.write(union.astype(np.uint8), 1)
-        labels_profile = {**mask_profile, "dtype": "uint32", "nodata": 0}
-        with rasterio.open(labels_path, "w", **labels_profile) as dst:
-            dst.write(labels.astype(np.uint32), 1)
+        # Zero is an observed background class. Carry observability separately in
+        # the TIFF itself so a single-file download keeps the model's exact grid.
+        input_png = job_dir / "input.png"
+        if input_png.is_file():
+            with Image.open(input_png) as prepared:
+                if prepared.size != grid or prepared.mode != "RGBA":
+                    raise ValueError("SAM3 input alpha does not match the inference grid")
+                valid = np.asarray(prepared.getchannel("A")) > 0
+        else:
+            valid = src.dataset_mask(out_shape=(grid_height, grid_width)) > 0
+        all_valid = valid.all()
+        if not all_valid and (np.any(union[~valid]) or np.any(labels[~valid])):
+            raise ValueError("SAM3 returned a foreground instance outside the observed pixels")
+        with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+            for path, pixels, dtype in ((mask_path, union, "uint8"), (labels_path, labels, "uint32")):
+                with rasterio.open(path, "w", dtype=dtype, **mask_profile) as dst:
+                    dst.write(pixels.astype(dtype, copy=False), 1)
+                    if not all_valid:
+                        dst.write_mask(valid)
         pixel_area = _pixel_area_m2(src)
         if pixel_area is not None and grid != (src.width, src.height):
             # 推理像元 = 缩放后的粗像元，面积为源像元面积 × 两维缩放系数之积。
@@ -363,13 +376,14 @@ def _promote_outputs(
 
     features: list[dict] = []
     if crs is not None and labels.any():
-        for geometry, label_value in shapes(labels.astype(np.int32), mask=labels > 0, transform=transform):
-            label_id = int(label_value)
-            record = record_by_label.get(label_id, {})
-            try:
-                geometry_wgs84 = transform_geom(crs, "EPSG:4326", geometry, precision=7)
-            except Exception:
-                continue
+        parts_by_label: dict[int, list] = {}
+        for geometry, value in shapes(labels.astype(np.int32), mask=labels > 0, transform=transform):
+            parts_by_label.setdefault(int(value), []).append(geometry["coordinates"])
+        for label_id, parts in parts_by_label.items():
+            record = record_by_label[label_id]
+            geometry = ({"type": "Polygon", "coordinates": parts[0]} if len(parts) == 1 else
+                        {"type": "MultiPolygon", "coordinates": parts})
+            geometry_wgs84 = transform_geom(crs, "EPSG:4326", geometry)
             features.append({
                 "type": "Feature",
                 "geometry": geometry_wgs84,
@@ -382,13 +396,15 @@ def _promote_outputs(
                     "area_m2": (float(record.get("mask_pixels", 0)) * pixel_area if pixel_area is not None else None),
                 },
             })
+    # A georeferenced empty detection is still a downloadable observation.
+    if crs is not None:
         geojson_path.write_text(
             json.dumps({"type": "FeatureCollection", "features": features}, ensure_ascii=False),
             encoding="utf-8",
         )
 
     completed = [overlay_path, mask_path, labels_path, instances_path, metrics_path]
-    if features:
+    if crs is not None:
         completed.append(geojson_path)
     promoted: list[Path] = []
     try:
@@ -406,7 +422,7 @@ def _promote_outputs(
         "overlay": overlay_name,
         "mask_tif": mask_name,
         "labels_tif": labels_name,
-        "geojson": geojson_name if features else None,
+        "geojson": geojson_name if crs is not None else None,
         "instances": instances_name,
         "metrics": metrics_name,
         "area_m2": float(union.sum()) * pixel_area if pixel_area is not None else None,
@@ -434,7 +450,10 @@ def _pixel_area_m2(dataset) -> float | None:
     lon, lat = transform(dataset.crs, "EPSG:4326", [p[0] for p in corners], [p[1] for p in corners])
     radius = 6_371_008.8
     latitude0 = math.radians(sum(lat) / len(lat))
-    points = [(radius * math.radians(x) * math.cos(latitude0), radius * math.radians(y)) for x, y in zip(lon, lat)]
+    # Translate to a local origin before multiplying. Global metre coordinates
+    # lose sub-metre areas through cancellation in the shoelace sum.
+    points = [(radius * math.radians(math.remainder(x - lon[0], 360.0)) * math.cos(latitude0),
+               radius * math.radians(y - lat[0])) for x, y in zip(lon, lat)]
     area = abs(sum(points[i][0] * points[(i + 1) % 4][1] - points[(i + 1) % 4][0] * points[i][1] for i in range(4))) / 2
     return area if math.isfinite(area) and area > 0 else None
 

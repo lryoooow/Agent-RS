@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import json
 import os
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import PurePosixPath
 import re
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -31,12 +31,9 @@ class GatewayToken(TokenVerifier):
 
 def build_gateway(endpoint, shared_root, timeout, *, auth=None, transport=None):
     parsed = urlsplit(endpoint)
-    root = PurePosixPath(shared_root)
-    if not root.is_absolute():
-        root = PureWindowsPath(shared_root)
     if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password
-            or parsed.query or parsed.fragment or not root.is_absolute()):
-        raise ValueError("Configure the private inference URL and its absolute imagery root")
+            or parsed.query or parsed.fragment or not PurePosixPath(shared_root).is_absolute()):
+        raise ValueError("Configure the private inference URL and its absolute Linux imagery root")
     server = FastMCP("Agent-RS SAM3 gateway", auth=auth)
 
     @server.tool(name="segment_instances", annotations={
@@ -46,7 +43,7 @@ def build_gateway(endpoint, shared_root, timeout, *, auth=None, transport=None):
         """Forward a platform-generated image job to the configured private segmentation service."""
         if not JOB.fullmatch(job) or any(not c.strip() or len(c) > 60 or any(ch in c for ch in "/\\\x00\r\n") for c in concepts):
             raise ValueError("Invalid segmentation job or concepts")
-        directory = root / job
+        directory = PurePosixPath(shared_root) / job
         payload = {"input_path": str(directory / "input.png"), "output_dir": str(directory), "concepts": concepts}
         await ctx.report_progress(0, None, "正在向私有 SAM3 服务提交影像")
         try:
@@ -96,3 +93,4 @@ if __name__ == "__main__":
                     port=int(os.environ.get("SAM3_GATEWAY_PORT", "18133")), path="/mcp", show_banner=False)
     else:
         raise SystemExit("Unknown MCP_TRANSPORT")
+

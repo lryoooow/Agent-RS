@@ -25,6 +25,7 @@ AutoGen 的工具签名里没有 `user_id`，塞进参数模型又等于让模�
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Any
@@ -90,6 +91,14 @@ class RemoteSensingTool(BaseTool[BaseModel, str]):
         if state is not None and self._tool.name in state.precondition_blocks:
             raise ToolExecutionFailure("analysis_precondition", f"未执行 {self._tool.name}：{state.precondition_blocks[self._tool.name]}。前提未改变，停止重复提交。")
 
+        from app.mcp.rs_tools_client import tool_requires_docker
+        needs_docker = tool_requires_docker(self._tool.name, self._tool.tags)
+        if state is not None and needs_docker and "docker_mcp" in state.broken_capabilities:
+            raise ToolExecutionFailure(
+                "tool_unavailable",
+                f"未执行 {self._tool.name}：{state.broken_capabilities['docker_mcp']}。本轮停止继续调用依赖 Docker 的同类算子，请直接向用户说明限制。",
+            )
+
         # 配额（GPU 重工具 / 联网检索）：**执行前**占名额（并行工具调用下"跑完再记账"
         # 拦不住，详见 turn_context 模块文档）。超了就如实告诉模型让它自己收敛，
         # 而不是抛异常炸链路。
@@ -106,6 +115,15 @@ class RemoteSensingTool(BaseTool[BaseModel, str]):
         arguments = args.model_dump(exclude_unset=True)
         if state is not None:
             arguments = state.arguments_for(self._tool.name, arguments)
+
+        args_sig = json.dumps(arguments, sort_keys=True, ensure_ascii=False, default=str)
+        if state is not None and (self._tool.name, args_sig) in state.failed_calls:
+            prev_code = state.failed_calls[(self._tool.name, args_sig)]
+            state.release(self._tool.name)
+            raise ToolExecutionFailure(
+                "analysis_precondition",
+                f"未执行 {self._tool.name}：本轮已使用完全相同的参数失败（{prev_code}），停止重复重试并如实向用户说明原因。",
+            )
 
         # 审计日志：多步链路下一个回合可能有 5 次工具调用，出问题时需要能回溯
         # 「谁、用什么身份、对哪个资源」调了什么。这里是唯一同时掌握这三样的位置。
@@ -148,9 +166,14 @@ class RemoteSensingTool(BaseTool[BaseModel, str]):
             state.map_target = dict(map_target["map_target"])
 
         if result.error:
-            raise ToolExecutionFailure(str(result.metadata.get("error_code") or "tool_error"),
+            err_code = str(result.metadata.get("error_code") or result.error or "tool_error")
+            if state is not None:
+                state.failed_calls[(self._tool.name, args_sig)] = err_code
+                if err_code in {"docker_unavailable", "mcp_disabled"} and needs_docker:
+                    state.broken_capabilities["docker_mcp"] = result.tool_context
+            raise ToolExecutionFailure(err_code,
                 f"{self._tool.name} 执行失败：{result.tool_context}"
-                "\n请如实告知用户这一步没有成功，不要编造结果。"
+                "\n请如实告知用户这一步没有成功，不要编造结果，也不要重复使用相同参数重试。"
             )
         return result.tool_context
 

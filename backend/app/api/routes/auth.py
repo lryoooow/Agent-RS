@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from asyncpg import UniqueViolationError
+from app.db.sqlite_pool import SQLiteUniqueViolationError
+
+try:
+    from asyncpg import UniqueViolationError as _AsyncpgUniqueViolationError
+    _UNIQUE_ERRORS: tuple[type[BaseException], ...] = (SQLiteUniqueViolationError, _AsyncpgUniqueViolationError)
+except ImportError:
+    _UNIQUE_ERRORS = (SQLiteUniqueViolationError,)
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
@@ -183,8 +189,13 @@ async def auth_register(
                 )
         except HTTPException:
             raise
-        except UniqueViolationError as exc:
-            if exc.constraint_name != "idx_users_email_unique":
+        except _UNIQUE_ERRORS as exc:
+            constraint = getattr(exc, "constraint_name", None)
+            is_email_dup = (
+                constraint == "idx_users_email_unique"
+                or (constraint is None and "users.email" in str(exc).lower())
+            )
+            if not is_email_dup:
                 raise
             # Two registrations can both observe absence before the unique
             # constraint decides which one wins. Keep the normal 409 response.

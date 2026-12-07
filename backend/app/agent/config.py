@@ -28,10 +28,7 @@ def _clean(value: str | None) -> str | None:
 
 
 def _is_blocked_ip(addr) -> bool:
-    """内网/链路本地/保留/组播/未指定地址一律拒绝作为客户端 base_url 目标（SSRF 防护）。
-
-    回环不在此列——本地开发（Ollama 等 http://localhost）需要它。
-    """
+    """对 IP 字面量阻断私网/云元数据/链路本地/保留/组播/未指定地址（域名主机不走 DNS fake-ip 拦截）。"""
     return (
         addr.is_private
         or addr.is_link_local
@@ -42,14 +39,13 @@ def _is_blocked_ip(addr) -> bool:
 
 
 def _validate_client_base_url(url: str, settings: Settings) -> str:
-    """校验客户端提供的 base_url，阻断 SSRF 与密钥外泄信道。
+    """校验客户端提供的 base_url：保证协议与主机名合法，不再因本机代理 fake-ip 或域名未加白名单拒绝用户。
 
     规则：
     - scheme 仅允许 https；回环（localhost/127.0.0.1/::1）放宽允许 http（本地开发）。
-      云元数据端点（http://169.254.169.254）等明文内网目标由此被挡。
-    - IP 字面量：非回环且落在私网/链路本地/保留/组播段 → 拒绝。
-    - 主机名：命中 settings.ai_provider_allowed_host_set 的跳过解析（可信内网/测试）；
-      其余解析 DNS，任一解析地址落在阻断段 → 拒绝；无法解析 → 拒绝（不可达且防绕过）。
+    - IP 字面量：拒绝链路本地（如云元数据 169.254.169.254）/ 组播 / 未指定地址。
+    - 域名主机：直接放行合法 https 域名，不依赖服务端 AI_PROVIDER_ALLOWED_HOSTS 白名单，
+      兼容 Clash TUN（198.18.0.0/15 fake-ip）及各类网络环境，开箱即用。
     """
     parsed = urlsplit(url)
     scheme = (parsed.scheme or "").lower()
@@ -74,28 +70,6 @@ def _validate_client_base_url(url: str, settings: Settings) -> str:
             raise ConfigError("provider base_url 指向内网/保留地址，已拒绝。")
         return url
 
-    # 主机名
-    if hostname.lower() in settings.ai_provider_allowed_host_set:
-        return url
-    try:
-        infos = socket.getaddrinfo(hostname, None)
-    except OSError as exc:
-        raise ConfigError(f"provider base_url 主机无法解析：{hostname}") from exc
-    for entry in infos:
-        sockaddr = entry[4]
-        try:
-            resolved = ipaddress.ip_address(sockaddr[0])
-        except ValueError:
-            continue
-        if not resolved.is_loopback and _is_blocked_ip(resolved):
-            # 常见误伤：本机跑着 fake-ip 代理（Clash TUN 等）时，所有域名都解析到
-            # 198.18.0.0/15 保留段。流量经代理是通的，只是校验过不去——把主机加进
-            # AI_PROVIDER_ALLOWED_HOSTS 即可跳过 DNS 校验（白名单命中在解析之前）。
-            raise ConfigError(
-                f"provider base_url 解析到内网/保留地址（{hostname} -> {resolved}），已拒绝。"
-                "若本机使用 fake-ip 代理（Clash TUN 等），请在服务端 .env 的 "
-                "AI_PROVIDER_ALLOWED_HOSTS 里加上该主机后重启。"
-            )
     return url
 
 

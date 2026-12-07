@@ -55,7 +55,7 @@ class MountedServer:
             client = self.client.for_invocation() if self.spec.transport == "stdio" else self.client
             result = await client.call_tool_result(name, args.model_dump(exclude_unset=True, mode="json"),
                                                         on_progress=current_progress())
-        except TimeoutError:
+        except (TimeoutError, MCPCallError):
             self.failures += 1
             if self.failures >= 3:
                 self.retry_at = time.monotonic() + 60
@@ -82,6 +82,7 @@ class MCPHub:
         self.lock = asyncio.Lock()
         self.tasks: set[asyncio.Task] = set()
         self.refreshing: set[str] = set()
+        self._refresh_after: dict[str, float] = {}
 
     def get_effective_registry(self):
         from app.agent.tool_registry import BUILTIN_TOOLS
@@ -136,9 +137,15 @@ class MCPHub:
 
     def _schedule_refresh(self, server):
         slug = server.spec.slug
-        if self.servers.get(slug) is not server or slug in self.refreshing:
+        now = time.monotonic()
+        if (
+            self.servers.get(slug) is not server
+            or slug in self.refreshing
+            or now < self._refresh_after.get(slug, 0.0)
+        ):
             return
         self.refreshing.add(slug)
+        self._refresh_after[slug] = now + 30.0
         async def refresh():
             try:
                 await self.set_enabled(slug, True, expected=server)
@@ -191,16 +198,18 @@ class MCPHub:
         from app.agent.ontology.catalog import build_catalog
         candidate = {name: tool for name, tool in self.get_effective_registry().items()
                      if not name.startswith(f"ext_{spec.slug}__")}
-        build_catalog({**candidate, **server.tools}, discover=True)
+        await asyncio.to_thread(build_catalog, {**candidate, **server.tools}, discover=True)
         return server
 
     async def register_external_server(self, spec, *, static=False, restore=False):
         if not get_settings().mcp_hotplug_enabled:
             raise ValueError("外部 MCP 扩展已关闭")
+        if spec.slug in self.servers:
+            raise ValueError("MCP 服务标识已存在")
+        server = await self.probe(spec, static=static)
         async with self.lock:
             if spec.slug in self.servers:
                 raise ValueError("MCP 服务标识已存在")
-            server = await self.probe(spec, static=static)
             if not static and not restore:
                 server.revision = await self.repository.save(spec, server.descriptions, server.status, create=True)
                 if server.revision is None:
@@ -216,7 +225,11 @@ class MCPHub:
             if expected is not None and previous is not expected:
                 return previous
             spec = previous.spec.model_copy(update={"enabled": enabled})
-            server = await self.probe(spec, static=previous.static) if enabled else MountedServer(spec, static=previous.static)
+        server = await self.probe(spec, static=previous.static) if enabled else MountedServer(spec, static=previous.static)
+        async with self.lock:
+            current = self.servers.get(slug)
+            if current is not previous:
+                return current
             if not previous.static:
                 server.revision = await self.repository.save(spec, server.descriptions, server.status, create=False,
                                                              expected_revision=previous.revision)
@@ -247,9 +260,10 @@ class MCPHub:
                 known = {slug: s.revision for slug, s in self.servers.items() if not s.static}
                 if revisions == known and all(s.client or not s.spec.enabled for s in self.servers.values()):
                     continue
+                revisions = await self.repository.revisions()
+                configs = {c.slug: c for c in await self.repository.list()}
+                to_probe = []
                 async with self.lock:
-                    revisions = await self.repository.revisions()
-                    configs = {c.slug:c for c in await self.repository.list()}
                     for slug, server in list(self.servers.items()):
                         if not server.static and slug not in configs:
                             self._publish(slug, None)
@@ -258,11 +272,17 @@ class MCPHub:
                         if previous and (previous.static or (previous.revision == revisions.get(slug)
                                 and (previous.client or not spec.enabled))):
                             continue
-                        try:
-                            fresh = await self.probe(spec) if spec.enabled else MountedServer(spec)
-                        except Exception:
+                        to_probe.append((slug, spec, revisions.get(slug)))
+                for slug, spec, rev in to_probe:
+                    try:
+                        fresh = await self.probe(spec) if spec.enabled else MountedServer(spec)
+                    except Exception:
+                        continue
+                    fresh.revision = rev
+                    async with self.lock:
+                        current = self.servers.get(slug)
+                        if current and current.static:
                             continue
-                        fresh.revision = revisions.get(slug)
                         self._publish(slug, fresh)
             except Exception:
                 logger.warning("MCP registry synchronization temporarily unavailable")
@@ -291,7 +311,7 @@ class MCPHub:
                 mounted.revision = revisions.get(spec.slug)
             except Exception:
                 if spec.slug not in self.servers:
-                    self.servers[spec.slug] = MountedServer(spec, static=static)
+                    self.servers[spec.slug] = MountedServer(spec, static=static, revision=revisions.get(spec.slug))
                 logger.warning("MCP service unavailable at startup: %s", spec.slug)
 
         if settings.database_enabled:

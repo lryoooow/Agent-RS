@@ -7,6 +7,7 @@ from app.agent.tools.band_composite.formatter import format_band_composite_conte
 from app.agent.tools.band_composite.schema import BandCompositeArguments, required_bands_for_composite
 from app.agent.tools.common import (
     IMAGERY_ID_PATTERN,
+    classify_rs_tool_failure,
     execution_metadata,
     imagery_not_found_result,
     invalid_bands_result,
@@ -59,7 +60,8 @@ async def run_band_composite(args: BandCompositeArguments) -> ToolRunResult:
         )
     except (FileNotFoundError, asyncio.TimeoutError, MCPCallError) as exc:
         logger.warning("Band composite failed: %s", exc)
-        return _error_result("波段组合服务执行失败，未生成预览。详细原因已记录服务器日志，需排查后再执行。", "mcp_error")
+        code, classified_message = classify_rs_tool_failure(exc)
+        return _error_result(classified_message or "波段组合服务执行失败，未生成预览。详细原因已记录服务器日志，需排查后再执行。", code)
     except Exception as exc:
         logger.exception("Band composite unexpected error: %s", exc)
         return _error_result("波段组合失败，请稍后重试或检查影像与服务状态。", "unexpected_error")

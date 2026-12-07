@@ -1,5 +1,5 @@
-import type { GeospatialOcrResult, GeospatialReportResult, GeospatialResult,
-  GeospatialSceneSearchResult, ChatTurn, LegendInfo } from "../types";
+import type { ActiveFireHotspot, GeospatialActiveFiresResult, GeospatialOcrResult, GeospatialReportResult, GeospatialResult,
+  GeospatialSceneSearchResult, GeospatialSpatialOverlayResult, ChatTurn, LegendInfo } from "../types";
 import { maskLegend, maskRows, maskTitle } from "./analysis-results";
 import { DETECTION_CLASSES, LANDCOVER_CLASSES, NDVI_RAMP, WATER_RAMP } from "../data/rs";
 
@@ -23,6 +23,9 @@ export interface RSLayer {
   legend?: LegendStop[];
   /** 真实结果图片 URL（相对 /api，地图用 image source 叠加）。 */
   url?: string;
+  /** 矢量叠加数据（活跃火点 / 受影响建筑 GeoJSON，地图用 geojson source 叠加）。 */
+  vectorData?: GeoJSON.FeatureCollection;
+  vectorStyle?: "active_fires" | "spatial_overlay";
   /** [west, south, east, north]，地图据此 fitBounds + 四角定位。 */
   bounds?: [number, number, number, number] | null;
   imageryId: string;
@@ -48,9 +51,16 @@ function backendLegend(legend: LegendInfo | null | undefined): LegendStop[] | un
 }
 
 /** 把一条 geospatial 结果转成一个图层视图模型（id 用 imagery_id + 类型，保证同图同类可替换）。 */
-// 报告、影像检索与 OCR 结果没有地图图层，由 layersFromTurns 提前排除。
+// 报告、影像检索、OCR、矢量叠置与火点列表没有栅格 PNG 图层，由 layersFromTurns 提前排除。
 function layerFromResult(
-  result: Exclude<GeospatialResult, GeospatialReportResult | GeospatialSceneSearchResult | GeospatialOcrResult>,
+  result: Exclude<
+    GeospatialResult,
+    | GeospatialReportResult
+    | GeospatialSceneSearchResult
+    | GeospatialOcrResult
+    | GeospatialSpatialOverlayResult
+    | GeospatialActiveFiresResult
+  >,
 ): RSLayer {
   const idShort = result.imagery_id.slice(0, 8);
   const base = {
@@ -158,7 +168,178 @@ function layerFromResult(
           color: KIND_COLOR.segmentation,
         })),
       };
+    case "change_detection":
+      return {
+        ...base,
+        id: `change-${result.mode}-${result.imagery_id}-${result.after_imagery_id.slice(0, 6)}`,
+        name: `变化检测 · ${result.mode.toUpperCase()}`,
+        sublabel: `变化面积 ${fmt(result.changed_area_ha)} 公顷（${fmt(result.changed_ratio * 100)}%）`,
+        kind: "segmentation",
+        opacity: 0.78,
+        color: "#f97316",
+        legend: result.classes.map((c) => ({
+          label: `${c.label} ${fmt(c.area_ha)} ha`,
+          color: c.color || "#f97316",
+        })),
+      };
+    case "eo_foundation_segment":
+      return {
+        ...base,
+        id: `prithvi-${result.task}-${result.imagery_id}`,
+        name: `${result.model_name} · ${result.task}`,
+        sublabel: `检出占比 ${fmt(result.positive_ratio * 100)}%`,
+        kind: "segmentation",
+        opacity: 0.75,
+        color: "#a855f7",
+      };
   }
+}
+
+function toBoundsTuple(raw: number[] | null | undefined): [number, number, number, number] | null {
+  if (!Array.isArray(raw) || raw.length !== 4 || !raw.every((n) => typeof n === "number" && Number.isFinite(n))) {
+    return null;
+  }
+  return [raw[0], raw[1], raw[2], raw[3]];
+}
+
+function hotspotsToGeoJson(hotspots: ActiveFireHotspot[]): GeoJSON.FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: hotspots.map((h, idx) => ({
+      type: "Feature",
+      id: idx,
+      geometry: { type: "Point", coordinates: [h.lon, h.lat] },
+      properties: {
+        frp_mw: h.frp_mw ?? 0,
+        confidence: h.confidence ?? "",
+        acq_utc: h.acq_utc ?? "",
+        daynight: h.daynight ?? "",
+        lat: h.lat,
+        lon: h.lon,
+      },
+    })),
+  };
+}
+
+function boundsFromHotspots(hotspots: ActiveFireHotspot[]): [number, number, number, number] | null {
+  if (!hotspots.length) return null;
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const h of hotspots) {
+    if (h.lon < w) w = h.lon;
+    if (h.lon > e) e = h.lon;
+    if (h.lat < s) s = h.lat;
+    if (h.lat > n) n = h.lat;
+  }
+  if (!Number.isFinite(w)) return null;
+  // 单点时加微小包络避免 fitBounds 报错或拉得过近
+  if (e - w < 0.01) { w -= 0.02; e += 0.02; }
+  if (n - s < 0.01) { s -= 0.02; n += 0.02; }
+  return [w, s, e, n];
+}
+
+function buildActiveFiresLayer(
+  hotspots: ActiveFireHotspot[],
+  info: {
+    idSuffix: string;
+    placeLabel?: string | null;
+    sensor?: string;
+    days?: number;
+    total: number;
+    highConf: number;
+    maxFrp: number;
+    latestUtc?: string;
+    bounds: [number, number, number, number] | null;
+  },
+): RSLayer {
+  return {
+    id: `active-fires-${info.idSuffix}`,
+    name: info.placeLabel ? `活跃火点 · ${info.placeLabel}` : "NASA FIRMS 活跃火点",
+    sublabel: `${info.total} 处 · 峰值 ${fmt(info.maxFrp)} MW`,
+    kind: "detection",
+    visible: true,
+    opacity: 0.92,
+    color: "#f97316",
+    imageryId: "",
+    bounds: info.bounds ?? boundsFromHotspots(hotspots),
+    vectorStyle: "active_fires",
+    vectorData: hotspotsToGeoJson(hotspots),
+    legend: [
+      { label: "高辐射 ≥20 MW", color: "#ef4444" },
+      { label: "中辐射 5–20 MW", color: "#f97316" },
+      { label: "一般热异常 <5 MW", color: "#fbbf24" },
+    ],
+    meta: {
+      ...(info.sensor ? { 传感器: info.sensor } : {}),
+      ...(info.days ? { 回溯窗口: `近 ${info.days} 天` } : {}),
+      高置信度: `${info.highConf} 处`,
+      ...(info.latestUtc ? { 最新探测: info.latestUtc } : {}),
+    },
+  };
+}
+
+function layersFromActiveFires(result: GeospatialActiveFiresResult): RSLayer[] {
+  const pts = result.hotspots && result.hotspots.length > 0 ? result.hotspots : result.top_hotspots;
+  if (!pts || pts.length === 0) return [];
+  const bounds = toBoundsTuple(result.cluster_bbox) ?? toBoundsTuple(result.query_bbox);
+  return [
+    buildActiveFiresLayer(pts, {
+      idSuffix: encodeURIComponent((result.place_label || result.sensor || "global").slice(0, 32)),
+      placeLabel: result.place_label,
+      sensor: result.sensor,
+      days: result.days,
+      total: result.total_hotspots,
+      highConf: result.high_confidence_count,
+      maxFrp: result.max_frp_mw,
+      latestUtc: result.latest_detection_utc,
+      bounds,
+    }),
+  ];
+}
+
+function layersFromSpatialOverlay(result: GeospatialSpatialOverlayResult): RSLayer[] {
+  const out: RSLayer[] = [];
+  if (result.hotspots && result.hotspots.length > 0) {
+    const fs = result.active_fires_summary;
+    out.push(
+      buildActiveFiresLayer(result.hotspots, {
+        idSuffix: encodeURIComponent((fs?.place_label || result.imagery_id || "overlay").slice(0, 32)),
+        placeLabel: fs?.place_label,
+        sensor: fs?.sensor,
+        days: fs?.days,
+        total: fs?.total_hotspots ?? result.hotspots.length,
+        highConf: fs?.high_confidence_count ?? 0,
+        maxFrp: fs?.max_frp_mw ?? Math.max(...result.hotspots.map((h) => h.frp_mw ?? 0), 0),
+        latestUtc: fs?.latest_detection_utc,
+        bounds: toBoundsTuple(fs?.cluster_bbox) ?? toBoundsTuple(fs?.query_bbox) ?? result.bounds,
+      }),
+    );
+  }
+  if (result.affected_geojson && result.affected_geojson.features.length > 0) {
+    const breakdownEntries = Object.entries(result.class_breakdown || {});
+    out.push({
+      id: `spatial-overlay-${result.imagery_id || "hotspots"}`,
+      name: result.buffer_radius_m ? `受影响建筑（${result.buffer_radius_m}m 缓冲）` : "受影响建筑叠置",
+      sublabel: `${result.affected_count} 栋受影响 · 核查 ${result.total_assets_checked} 栋 (${result.asset_source.toUpperCase()})`,
+      kind: "segmentation",
+      visible: true,
+      opacity: 0.88,
+      color: "#ef4444",
+      imageryId: result.imagery_id || "",
+      bounds: result.bounds,
+      vectorStyle: "spatial_overlay",
+      vectorData: result.affected_geojson,
+      legend: [
+        { label: `受影响建筑轮廓 (${result.affected_count} 栋)`, color: "#ef4444" },
+        ...(result.buffer_radius_m ? [{ label: `火点 ${result.buffer_radius_m}m 评估缓冲区`, color: "#fb923c" }] : []),
+      ],
+      meta: {
+        数据源: result.asset_source.toUpperCase(),
+        重叠面积: `${fmt(result.affected_area_m2)} ㎡`,
+        ...(breakdownEntries.length ? { 建筑分类: breakdownEntries.slice(0, 3).map(([k, v]) => `${k}:${v}`).join(" / ") } : {}),
+      },
+    });
+  }
+  return out;
 }
 
 /**
@@ -173,8 +354,26 @@ export function layersFromTurns(
   const byId = new Map<string, RSLayer>();
   for (const turn of turns) {
     if (!turn.geospatialResult) continue;
-    // 报告结果是可下载文档、不是地图图层，跳过（无 result_url/bounds）。
-    if (turn.geospatialResult.type === "report" || turn.geospatialResult.type === "scene_search" || turn.geospatialResult.type === "ocr") continue;
+    // 无地图叠加层的类型直接跳过，避免渲染异常。
+    if (
+      turn.geospatialResult.type === "report" ||
+      turn.geospatialResult.type === "scene_search" ||
+      turn.geospatialResult.type === "ocr"
+    ) continue;
+    if (turn.geospatialResult.type === "active_fires") {
+      for (const layer of layersFromActiveFires(turn.geospatialResult)) {
+        byId.delete(layer.id);
+        byId.set(layer.id, layer);
+      }
+      continue;
+    }
+    if (turn.geospatialResult.type === "spatial_overlay") {
+      for (const layer of layersFromSpatialOverlay(turn.geospatialResult)) {
+        byId.delete(layer.id);
+        byId.set(layer.id, layer);
+      }
+      continue;
+    }
     const layer = layerFromResult(turn.geospatialResult);
     if (turn.geospatialResult.type !== "preview" && layer.url) {
       layer.id += `-${encodeURIComponent(layer.url.split("/").pop()!)}`;

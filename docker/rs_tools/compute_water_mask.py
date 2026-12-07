@@ -112,18 +112,21 @@ def _validate_bands(count: int, *, green: int, nir: int) -> None:
 
 
 def _stats(classification: np.ndarray) -> dict[str, Any]:
-    total = int(classification.size)
-    if total == 0:
-        return {"water_pct": 0.0, "non_water_pct": 0.0, "nodata_pct": 0.0}
+    valid_mask = classification != NODATA
+    counts = pixel_counts(valid_mask)
+    total, valid = counts["total_pixels"], counts["valid_pixels"]
+    if valid == 0:
+        require_valid_pixels(valid_mask)
     water = int(np.count_nonzero(classification == WATER))
-    nodata = int(np.count_nonzero(classification == NODATA))
-    non_water = total - water - nodata
+    land = valid - water
     return {
-        **pixel_counts(classification != NODATA),
-        "water_valid_pct": round(water / (total - nodata) * 100, 2) if total > nodata else 0.0,
-        "water_pct": round(water / total * 100, 2),
-        "non_water_pct": round(non_water / total * 100, 2),
-        "nodata_pct": round(nodata / total * 100, 2),
+        **counts,
+        "water_pixels": water,
+        "non_water_pixels": land,
+        "water_valid_pct": 100 * water / valid,
+        "water_pct": 100 * water / total,
+        "non_water_pct": 100 * land / total,
+        "nodata_pct": 100 * counts["nodata_pixels"] / total,
     }
 
 

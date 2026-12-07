@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import ipaddress
 import socket
 from urllib.parse import urlsplit
@@ -76,7 +77,8 @@ class EndpointTransport(httpx2.AsyncHTTPTransport):
         if result.headers.get("content-encoding", "identity").lower() != "identity":
             await result.aclose()
             raise MCPCallError("unsupported MCP response encoding")
-        if "application/json" in result.headers.get("content-type", "").lower():
+        content_type = result.headers.get("content-type", "").lower()
+        if "text/event-stream" not in content_type:
             result.stream = BoundedJSONBody(result.stream)
         if 300 <= result.status_code < 400:
             await result.aclose()
@@ -151,8 +153,13 @@ class StreamableHTTPMCPClient(MCPPrimitives):
                           "resources/read": client.read_resource_mcp, "prompts/list": client.list_prompts_mcp,
                           "prompts/get": client.get_prompt_mcp, "tools/call": client.call_tool_mcp}[request.method]
                 params = dict(request.params)
-                if request.method == "tools/call" and request.on_progress:
-                    params["progress_handler"] = progress
+                if request.method == "tools/call":
+                    if request.on_progress:
+                        params["progress_handler"] = progress
+                    if params.get("name") == "ocr_recognize":
+                        sig = inspect.signature(method)
+                        if "meta" in sig.parameters:
+                            params["meta"] = {"agent-rs/compact-result": True}
                 result = await method(**params)
                 return result.model_dump(mode="json", by_alias=True, exclude_none=True)
         except (TimeoutError, asyncio.CancelledError):

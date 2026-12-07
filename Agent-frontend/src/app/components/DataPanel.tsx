@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { HistoryPanel } from "./HistoryPanel";
+import type { ConversationWorkspaceState } from "../lib/conversations-api";
 
 // 数据管理抽屉：知识库 / 长期记忆 / 历史会话 三合一。
 // 全部复用移植自老前端的 lib api（documents/memories/conversations），cookie 鉴权同源。
@@ -25,6 +26,7 @@ export function DataPanel({
   onOpenConversation: (
     id: string,
     messages: { role: string; content: string; metadata?: Record<string, unknown> | null }[],
+    workspaceState?: ConversationWorkspaceState,
   ) => void;
   // 透传给 HistoryPanel：当前激活会话 id + 删除激活会话时的重置回调（详见 HistoryPanel 注释）。
   activeConversationId?: string | null;
